@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import type { HubConfig } from "./config";
 import type {
@@ -123,6 +124,7 @@ export class AgentHub {
   async getHealth(): Promise<{
     ok: boolean;
     serverVersion: string;
+    deviceName: string;
     adapters: AdapterHealth[];
   }> {
     const healths = await Promise.all(
@@ -130,7 +132,8 @@ export class AgentHub {
     );
     return {
       ok: true,
-      serverVersion: "0.1.0",
+      serverVersion: "0.2.0",
+      deviceName: hostname().replace(/\.local$/, ""),
       adapters: healths,
     };
   }

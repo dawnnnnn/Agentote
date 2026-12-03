@@ -103,7 +103,15 @@ struct AdapterHealth: Codable, Identifiable {
 struct HealthResponse: Codable {
     let ok: Bool
     let serverVersion: String
+    let deviceName: String?
     let adapters: [AdapterHealth]
+}
+
+struct ProjectGroup: Identifiable, Hashable {
+    var id: String { cwd }
+    let name: String
+    let cwd: String
+    let sessions: [SessionSummary]
 }
 
 struct WorkspaceOption: Codable, Identifiable, Hashable {

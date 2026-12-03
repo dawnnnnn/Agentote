@@ -3,6 +3,7 @@ import SwiftUI
 struct SessionDetailView: View {
     @Environment(AppStore.self) private var store
     let session: SessionSummary
+    var onToggleSidebar: (() -> Void)? = nil
 
     @State private var draft = ""
     @State private var showDiff = false
@@ -172,6 +173,14 @@ struct SessionDetailView: View {
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let onToggleSidebar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onToggleSidebar) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.body.weight(.medium))
+                    }
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Button {

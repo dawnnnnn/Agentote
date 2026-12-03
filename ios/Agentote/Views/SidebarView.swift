@@ -1,0 +1,312 @@
+import SwiftUI
+
+struct SidebarView: View {
+    @Environment(AppStore.self) private var store
+    let onSelectSession: (String) -> Void
+    let onNewSession: (String?) -> Void
+    let onOpenSettings: () -> Void
+
+    @State private var expandedProjects: Set<String> = []
+    @State private var showAllInProject: Set<String> = []
+    @State private var didAutoExpand = false
+
+    private let previewLimit = 8
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Brand header
+            Text("Agentote")
+                .font(.system(size: 24, weight: .semibold, design: .serif))
+                .italic()
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 18)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Devices section
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Devices")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(store.isConnected ? DeckTheme.success : (store.token.isEmpty ? Color.secondary : DeckTheme.attention))
+                                .frame(width: 8, height: 8)
+                            Text(store.deviceDisplayName)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            if store.isConnected {
+                                Text("Online")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+
+                        Button {
+                            onOpenSettings()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "plus")
+                                    .font(.body.weight(.medium))
+                                Text("Pair device")
+                                    .font(.body.weight(.medium))
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Projects section
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Projects")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                Task { await store.refreshSessions() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                onNewSession(nil)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 10)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+
+                        let groups = store.projectGroups
+                        if groups.isEmpty {
+                            Text("No projects yet. Pair your Mac mini to load workspaces.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 8)
+                        } else {
+                            ForEach(groups) { group in
+                                ProjectGroupRow(
+                                    group: group,
+                                    isExpanded: expandedProjects.contains(group.cwd),
+                                    showAll: showAllInProject.contains(group.cwd),
+                                    previewLimit: previewLimit,
+                                    selectedSessionId: store.selectedSessionId,
+                                    onToggleExpand: {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            if expandedProjects.contains(group.cwd) {
+                                                expandedProjects.remove(group.cwd)
+                                            } else {
+                                                expandedProjects.insert(group.cwd)
+                                            }
+                                        }
+                                    },
+                                    onToggleShowAll: {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            showAllInProject.insert(group.cwd)
+                                        }
+                                    },
+                                    onSelectSession: onSelectSession,
+                                    onNewInProject: { onNewSession(group.cwd) }
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .refreshable {
+                await store.refreshSessions()
+            }
+
+            // Bottom action bar
+            HStack(spacing: 12) {
+                Button {
+                    onNewSession(nil)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.subheadline.weight(.semibold))
+                        Text("New session")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(Color(.systemBackground))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(Color.primary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .frame(width: 42, height: 42)
+                        .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(Color(.systemBackground))
+        }
+        .background(Color(.systemBackground))
+        .onAppear {
+            autoExpandFirstProjectIfNeeded()
+        }
+        .onChange(of: store.projectGroups.map(\.cwd)) { _, _ in
+            autoExpandFirstProjectIfNeeded()
+        }
+    }
+
+    private func autoExpandFirstProjectIfNeeded() {
+        guard !didAutoExpand else { return }
+        if let active = store.projectGroups.first(where: { !$0.sessions.isEmpty }) {
+            expandedProjects.insert(active.cwd)
+            didAutoExpand = true
+        }
+    }
+}
+
+private struct ProjectGroupRow: View {
+    let group: ProjectGroup
+    let isExpanded: Bool
+    let showAll: Bool
+    let previewLimit: Int
+    let selectedSessionId: String?
+    let onToggleExpand: () -> Void
+    let onToggleShowAll: () -> Void
+    let onSelectSession: (String) -> Void
+    let onNewInProject: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Project header row
+            HStack(spacing: 10) {
+                Button(action: onToggleExpand) {
+                    HStack(spacing: 10) {
+                        Image(systemName: isExpanded ? "folder.fill" : "folder")
+                            .font(.body)
+                            .foregroundStyle(.primary.opacity(0.85))
+                        Text(group.name)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onNewInProject) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+
+            if isExpanded {
+                if group.sessions.isEmpty {
+                    Text("No sessions yet")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 44)
+                        .padding(.vertical, 4)
+                } else {
+                    let visible = showAll ? group.sessions : Array(group.sessions.prefix(previewLimit))
+                    ForEach(visible) { session in
+                        SidebarSessionRow(
+                            session: session,
+                            isSelected: session.id == selectedSessionId,
+                            onTap: { onSelectSession(session.id) }
+                        )
+                    }
+
+                    let remaining = group.sessions.count - visible.count
+                    if remaining > 0 {
+                        Button(action: onToggleShowAll) {
+                            Text("Show \(remaining) more")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 46)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct SidebarSessionRow: View {
+    let session: SessionSummary
+    let isSelected: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 10) {
+                Image(systemName: session.agent.symbolName)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(DeckTheme.color(for: session.agent))
+                    .frame(width: 20, alignment: .center)
+
+                Text(session.title)
+                    .font(.subheadline)
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.88))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if session.status == .waitingApproval || session.pendingApprovalCount > 0 {
+                    Circle()
+                        .fill(DeckTheme.attention)
+                        .frame(width: 7, height: 7)
+                } else if session.status == .running {
+                    Circle()
+                        .fill(DeckTheme.running)
+                        .frame(width: 7, height: 7)
+                } else if session.status == .error {
+                    Circle()
+                        .fill(DeckTheme.danger)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                isSelected ? Color(.secondarySystemGroupedBackground) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+    }
+}

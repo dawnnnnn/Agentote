@@ -4,6 +4,8 @@ struct NewSessionSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
+    var initialCwd: String? = nil
+
     @State private var agent: AgentKind = .claude
     @State private var cwd = ""
     @State private var title = ""
@@ -82,7 +84,9 @@ struct NewSessionSheet: View {
                 }
             }
             .onAppear {
-                if cwd.isEmpty, let first = store.workspaces.first {
+                if let initialCwd, !initialCwd.isEmpty {
+                    cwd = initialCwd
+                } else if cwd.isEmpty, let first = store.workspaces.first {
                     cwd = first.path
                 }
             }

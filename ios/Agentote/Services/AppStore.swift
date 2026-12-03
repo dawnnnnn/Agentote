@@ -56,6 +56,41 @@ final class AppStore {
         return sessions.filter { !topIds.contains($0.id) }
     }
 
+    var deviceDisplayName: String {
+        if let name = health?.deviceName, !name.isEmpty {
+            return name
+        }
+        if let host = URL(string: hubURL)?.host, !host.isEmpty {
+            return host
+        }
+        return "Mac mini"
+    }
+
+    var projectGroups: [ProjectGroup] {
+        var byCwd: [String: [SessionSummary]] = [:]
+        for s in sessions {
+            byCwd[s.cwd, default: []].append(s)
+        }
+        for ws in workspaces where byCwd[ws.path] == nil {
+            byCwd[ws.path] = []
+        }
+
+        return byCwd.map { cwd, list in
+            let sorted = list.sorted { $0.updatedAt > $1.updatedAt }
+            let name = URL(fileURLWithPath: cwd).lastPathComponent
+            return ProjectGroup(name: name.isEmpty ? cwd : name, cwd: cwd, sessions: sorted)
+        }
+        .sorted { lhs, rhs in
+            let lHas = !lhs.sessions.isEmpty
+            let rHas = !rhs.sessions.isEmpty
+            if lHas != rHas { return lHas }
+            let lDate = lhs.sessions.first?.updatedAt ?? ""
+            let rDate = rhs.sessions.first?.updatedAt ?? ""
+            if lDate != rDate { return lDate > rDate }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
     func reconnect() async {
         reconnectTask?.cancel()
         client = HubClient(baseURLString: hubURL, token: token)
