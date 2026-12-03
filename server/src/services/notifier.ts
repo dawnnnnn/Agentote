@@ -16,7 +16,7 @@ export class Notifier {
         body: JSON.stringify({
           title: opts.title,
           body: opts.body,
-          group: opts.group ?? "AgentDeck",
+          group: opts.group ?? "Agentote",
           level: opts.level ?? "timeSensitive",
         }),
       });

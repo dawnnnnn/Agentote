@@ -4,9 +4,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SERVER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUN_BIN="$(which bun)"
-PLIST_PATH="$HOME/Library/LaunchAgents/com.agentdeck.hub.plist"
+PLIST_PATH="$HOME/Library/LaunchAgents/com.agentote.hub.plist"
 
-mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.agent-deck/logs"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.agentote/logs"
 
 cat > "$PLIST_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -14,7 +14,7 @@ cat > "$PLIST_PATH" <<EOF
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.agentdeck.hub</string>
+  <string>com.agentote.hub</string>
   <key>ProgramArguments</key>
   <array>
     <string>${BUN_BIN}</string>
@@ -33,14 +33,14 @@ cat > "$PLIST_PATH" <<EOF
     <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${HOME}/.local/bin</string>
   </dict>
   <key>StandardOutPath</key>
-  <string>${HOME}/.agent-deck/logs/hub.out.log</string>
+  <string>${HOME}/.agentote/logs/hub.out.log</string>
   <key>StandardErrorPath</key>
-  <string>${HOME}/.agent-deck/logs/hub.err.log</string>
+  <string>${HOME}/.agentote/logs/hub.err.log</string>
 </dict>
 </plist>
 EOF
 
 launchctl unload "$PLIST_PATH" 2>/dev/null || true
 launchctl load "$PLIST_PATH"
-echo "✅ Installed and started com.agentdeck.hub"
-echo "Logs: $HOME/.agent-deck/logs/hub.out.log"
+echo "✅ Installed and started com.agentote.hub"
+echo "Logs: $HOME/.agentote/logs/hub.out.log"

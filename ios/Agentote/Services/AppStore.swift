@@ -5,13 +5,13 @@ import Observation
 @MainActor
 final class AppStore {
     var hubURL: String {
-        didSet { UserDefaults.standard.set(hubURL, forKey: "agentdeck.hubURL") }
+        didSet { UserDefaults.standard.set(hubURL, forKey: "agentote.hubURL") }
     }
     var token: String {
-        didSet { UserDefaults.standard.set(token, forKey: "agentdeck.token") }
+        didSet { UserDefaults.standard.set(token, forKey: "agentote.token") }
     }
     var appLockEnabled: Bool {
-        didSet { UserDefaults.standard.set(appLockEnabled, forKey: "agentdeck.appLock") }
+        didSet { UserDefaults.standard.set(appLockEnabled, forKey: "agentote.appLock") }
     }
 
     var isConnected = false
@@ -31,11 +31,11 @@ final class AppStore {
     private let liveActivityManager = LiveActivityManager()
 
     init() {
-        let savedURL = UserDefaults.standard.string(forKey: "agentdeck.hubURL") ?? "http://127.0.0.1:8787"
-        let savedToken = UserDefaults.standard.string(forKey: "agentdeck.token") ?? ""
+        let savedURL = UserDefaults.standard.string(forKey: "agentote.hubURL") ?? "http://127.0.0.1:8787"
+        let savedToken = UserDefaults.standard.string(forKey: "agentote.token") ?? ""
         self.hubURL = savedURL
         self.token = savedToken
-        self.appLockEnabled = UserDefaults.standard.bool(forKey: "agentdeck.appLock")
+        self.appLockEnabled = UserDefaults.standard.bool(forKey: "agentote.appLock")
         self.client = HubClient(baseURLString: savedURL, token: savedToken)
     }
 
@@ -211,7 +211,7 @@ final class AppStore {
             await applyPairing(payload)
             return
         }
-        if url.scheme == "agentdeck", url.host == "session" {
+        if url.scheme == "agentote", url.host == "session" {
             let sid = url.pathComponents.dropFirst().joined(separator: "/")
             if !sid.isEmpty {
                 await openSession(sid)

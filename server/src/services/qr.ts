@@ -332,8 +332,8 @@ export function renderQrSvg(text: string): string {
 }
 
 export function detectBestHubUrl(port: number): string {
-  if (process.env.AGENT_DECK_PUBLIC_URL) {
-    return process.env.AGENT_DECK_PUBLIC_URL.replace(/\/$/, "");
+  if (process.env.AGENTOTE_PUBLIC_URL) {
+    return process.env.AGENTOTE_PUBLIC_URL.replace(/\/$/, "");
   }
   const nets = networkInterfaces();
   let tailscaleIp: string | null = null;
@@ -355,5 +355,5 @@ export function detectBestHubUrl(port: number): string {
 }
 
 export function buildPairingUri(hubUrl: string, token: string): string {
-  return `agentdeck://pair?url=${encodeURIComponent(hubUrl)}&token=${encodeURIComponent(token)}`;
+  return `agentote://pair?url=${encodeURIComponent(hubUrl)}&token=${encodeURIComponent(token)}`;
 }

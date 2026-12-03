@@ -11,7 +11,7 @@ struct AppLockOverlay: View {
                 .font(.system(size: 54))
                 .foregroundStyle(DeckTheme.accent)
 
-            Text("AgentDeck Locked")
+            Text("Agentote Locked")
                 .font(.title2.bold())
 
             Text("Authenticate to access your Mac mini agents and workspace.")
@@ -50,7 +50,7 @@ struct AppLockOverlay: View {
             onUnlocked()
             return
         }
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock AgentDeck") { success, err in
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Agentote") { success, err in
             Task { @MainActor in
                 if success {
                     onUnlocked()

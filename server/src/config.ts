@@ -27,7 +27,7 @@ interface PersistedConfig {
 
 export function loadConfig(): HubConfig {
   const home = homedir();
-  const dataDir = process.env.AGENT_DECK_DATA_DIR || join(home, ".agent-deck");
+  const dataDir = process.env.AGENTOTE_DATA_DIR || join(home, ".agentote");
   mkdirSync(dataDir, { recursive: true });
 
   const configPath = join(dataDir, "config.json");
@@ -54,11 +54,11 @@ export function loadConfig(): HubConfig {
     : "claude";
 
   return {
-    host: process.env.AGENT_DECK_HOST || "0.0.0.0",
-    port: Number(process.env.AGENT_DECK_PORT || 8787),
-    token: process.env.AGENT_DECK_TOKEN || persisted.token,
+    host: process.env.AGENTOTE_HOST || "0.0.0.0",
+    port: Number(process.env.AGENTOTE_PORT || 8787),
+    token: process.env.AGENTOTE_TOKEN || persisted.token,
     dataDir,
-    dbPath: process.env.AGENT_DECK_DB_PATH || join(dataDir, "hub.sqlite"),
+    dbPath: process.env.AGENTOTE_DB_PATH || join(dataDir, "hub.sqlite"),
     claudeBin: process.env.CLAUDE_BIN || defaultClaude,
     codexBin: process.env.CODEX_BIN || "codex",
     agyBin: process.env.AGY_BIN || "agy",
@@ -67,7 +67,7 @@ export function loadConfig(): HubConfig {
       join(home, ".gemini", "antigravity", "brain"),
     antigravityLsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
     antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
-    barkUrl: process.env.AGENT_DECK_BARK_URL || persisted.barkUrl,
+    barkUrl: process.env.AGENTOTE_BARK_URL || persisted.barkUrl,
     workspaceRoots: persisted.workspaceRoots || [home],
   };
 }

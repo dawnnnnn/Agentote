@@ -73,12 +73,12 @@ export function createServer(config: HubConfig, hub: AgentHub) {
         const uri = buildPairingUri(hubUrl, config.token);
         const svg = renderQrSvg(uri);
         const html = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Pair AgentDeck</title>
+<html><head><meta charset="utf-8"><title>Pair Agentote</title>
 <style>body{font-family:-apple-system,sans-serif;background:#0b0c10;color:#f5f7fa;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
 .card{background:#151821;border:1px solid #262b3a;border-radius:20px;padding:32px;text-align:center;max-width:360px}
 .qr{width:240px;height:240px;margin:16px auto;border-radius:14px;overflow:hidden}
 code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:12px;word-break:break-all;color:#9aa7ff;margin-top:12px}</style>
-</head><body><div class="card"><h2>Pair AgentDeck</h2><p style="color:#9aa3b2;font-size:14px">Scan with your iPhone or iPad camera or inside AgentDeck Settings.</p>
+</head><body><div class="card"><h2>Pair Agentote</h2><p style="color:#9aa3b2;font-size:14px">Scan with your iPhone or iPad camera or inside Agentote Settings.</p>
 <div class="qr">${svg}</div><code>${hubUrl}</code></div></body></html>`;
         return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
@@ -251,7 +251,7 @@ if (import.meta.main) {
   const bestUrl = detectBestHubUrl(server.port ?? config.port);
   const pairingUri = buildPairingUri(bestUrl, config.token);
 
-  console.log(`\n🚀 AgentDeck Hub running at http://${server.hostname}:${server.port}`);
+  console.log(`\n🚀 Agentote Hub running at http://${server.hostname}:${server.port}`);
   console.log(`🌐 Recommended URL: ${bestUrl}`);
   console.log(`🔑 Pairing Token:   ${config.token}`);
   console.log(`📱 Pairing Page:    http://127.0.0.1:${server.port}/pair`);

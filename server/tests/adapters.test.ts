@@ -198,9 +198,9 @@ describe("CodexAdapter app-server JSON-RPC parser", () => {
 });
 
 describe("QR pairing encoder", () => {
-  test("encodes agentdeck://pair URI into matrix, terminal blocks, and SVG", () => {
+  test("encodes agentote://pair URI into matrix, terminal blocks, and SVG", () => {
     const uri = buildPairingUri("http://100.64.1.2:8787", "abcdef1234567890");
-    expect(uri.startsWith("agentdeck://pair?url=")).toBe(true);
+    expect(uri.startsWith("agentote://pair?url=")).toBe(true);
     const matrix = encodeQrMatrix(uri);
     expect(matrix.length).toBeGreaterThanOrEqual(29);
     expect(matrix.length).toBe(matrix[0].length);

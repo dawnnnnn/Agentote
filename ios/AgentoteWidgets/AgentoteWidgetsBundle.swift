@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 
 @main
-struct AgentDeckWidgetsBundle: WidgetBundle {
+struct AgentoteWidgetsBundle: WidgetBundle {
     var body: some Widget {
         AgentLiveActivityWidget()
     }
@@ -14,7 +14,7 @@ struct AgentLiveActivityWidget: Widget {
         ActivityConfiguration(for: AgentActivityAttributes.self) { context in
             // Lock Screen / Banner presentation
             LockScreenLiveActivityView(context: context)
-                .widgetURL(URL(string: "agentdeck://session/\(context.attributes.sessionId)"))
+                .widgetURL(URL(string: "agentote://session/\(context.attributes.sessionId)"))
                 .activityBackgroundTint(Color.black.opacity(0.86))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -92,7 +92,7 @@ struct AgentLiveActivityWidget: Widget {
                 Image(systemName: context.state.status == "waiting_approval" ? "hand.raised.fill" : symbol(for: context.attributes.agentKind))
                     .foregroundStyle(context.state.status == "waiting_approval" ? .orange : agentColor(for: context.attributes.agentKind))
             }
-            .widgetURL(URL(string: "agentdeck://session/\(context.attributes.sessionId)"))
+            .widgetURL(URL(string: "agentote://session/\(context.attributes.sessionId)"))
             .keylineTint(statusColor(for: context.state.status))
         }
     }

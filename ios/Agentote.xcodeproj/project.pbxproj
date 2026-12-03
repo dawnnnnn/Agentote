@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AD0000200000000000000001 /* AgentDeckWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AD0000110000000000000001 /* AgentDeckWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AD0000200000000000000001 /* AgentoteWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AD0000110000000000000001 /* AgentoteWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -16,7 +16,7 @@
 			containerPortal = AD00000A0000000000000001 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = AD0000160000000000000001;
-			remoteInfo = AgentDeckWidgets;
+			remoteInfo = AgentoteWidgets;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -27,7 +27,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				AD0000200000000000000001 /* AgentDeckWidgets.appex in Embed Foundation Extensions */,
+				AD0000200000000000000001 /* AgentoteWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -35,14 +35,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		AD0000010000000000000001 /* AgentDeck.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AgentDeck.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		AD0000110000000000000001 /* AgentDeckWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AgentDeckWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AD0000010000000000000001 /* Agentote.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Agentote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AD0000110000000000000001 /* AgentoteWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AgentoteWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		AD0000020000000000000001 /* AgentDeck */ = {
+		AD0000020000000000000001 /* Agentote */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = AgentDeck;
+			path = Agentote;
 			sourceTree = "<group>";
 		};
 		AD0000120000000000000001 /* Shared */ = {
@@ -50,9 +50,9 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
-		AD0000130000000000000001 /* AgentDeckWidgets */ = {
+		AD0000130000000000000001 /* AgentoteWidgets */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = AgentDeckWidgets;
+			path = AgentoteWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -78,9 +78,9 @@
 		AD0000040000000000000001 = {
 			isa = PBXGroup;
 			children = (
-				AD0000020000000000000001 /* AgentDeck */,
+				AD0000020000000000000001 /* Agentote */,
 				AD0000120000000000000001 /* Shared */,
-				AD0000130000000000000001 /* AgentDeckWidgets */,
+				AD0000130000000000000001 /* AgentoteWidgets */,
 				AD0000050000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -88,8 +88,8 @@
 		AD0000050000000000000001 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AD0000010000000000000001 /* AgentDeck.app */,
-				AD0000110000000000000001 /* AgentDeckWidgets.appex */,
+				AD0000010000000000000001 /* Agentote.app */,
+				AD0000110000000000000001 /* AgentoteWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -97,9 +97,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		AD0000060000000000000001 /* AgentDeck */ = {
+		AD0000060000000000000001 /* Agentote */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AD0000070000000000000001 /* Build configuration list for PBXNativeTarget "AgentDeck" */;
+			buildConfigurationList = AD0000070000000000000001 /* Build configuration list for PBXNativeTarget "Agentote" */;
 			buildPhases = (
 				AD0000080000000000000001 /* Sources */,
 				AD0000030000000000000001 /* Frameworks */,
@@ -112,17 +112,17 @@
 				AD0000230000000000000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				AD0000020000000000000001 /* AgentDeck */,
+				AD0000020000000000000001 /* Agentote */,
 				AD0000120000000000000001 /* Shared */,
 			);
-			name = AgentDeck;
-			productName = AgentDeck;
-			productReference = AD0000010000000000000001 /* AgentDeck.app */;
+			name = Agentote;
+			productName = Agentote;
+			productReference = AD0000010000000000000001 /* Agentote.app */;
 			productType = "com.apple.product-type.application";
 		};
-		AD0000160000000000000001 /* AgentDeckWidgets */ = {
+		AD0000160000000000000001 /* AgentoteWidgets */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AD0000170000000000000001 /* Build configuration list for PBXNativeTarget "AgentDeckWidgets" */;
+			buildConfigurationList = AD0000170000000000000001 /* Build configuration list for PBXNativeTarget "AgentoteWidgets" */;
 			buildPhases = (
 				AD0000180000000000000001 /* Sources */,
 				AD0000140000000000000001 /* Frameworks */,
@@ -134,11 +134,11 @@
 			);
 			fileSystemSynchronizedGroups = (
 				AD0000120000000000000001 /* Shared */,
-				AD0000130000000000000001 /* AgentDeckWidgets */,
+				AD0000130000000000000001 /* AgentoteWidgets */,
 			);
-			name = AgentDeckWidgets;
-			productName = AgentDeckWidgets;
-			productReference = AD0000110000000000000001 /* AgentDeckWidgets.appex */;
+			name = AgentoteWidgets;
+			productName = AgentoteWidgets;
+			productReference = AD0000110000000000000001 /* AgentoteWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -151,7 +151,7 @@
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
 			};
-			buildConfigurationList = AD00000B0000000000000001 /* Build configuration list for PBXProject "AgentDeck" */;
+			buildConfigurationList = AD00000B0000000000000001 /* Build configuration list for PBXProject "Agentote" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -165,8 +165,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				AD0000060000000000000001 /* AgentDeck */,
-				AD0000160000000000000001 /* AgentDeckWidgets */,
+				AD0000060000000000000001 /* Agentote */,
+				AD0000160000000000000001 /* AgentoteWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -208,7 +208,7 @@
 /* Begin PBXTargetDependency section */
 		AD0000230000000000000001 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = AD0000160000000000000001 /* AgentDeckWidgets */;
+			target = AD0000160000000000000001 /* AgentoteWidgets */;
 			targetProxy = AD0000210000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -252,7 +252,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentdeck;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -276,7 +276,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentdeck;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -301,7 +301,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentdeck.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentote.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -327,7 +327,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentdeck.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mist.agentote.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -341,7 +341,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		AD0000070000000000000001 /* Build configuration list for PBXNativeTarget "AgentDeck" */ = {
+		AD0000070000000000000001 /* Build configuration list for PBXNativeTarget "Agentote" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AD00000E0000000000000001 /* Debug */,
@@ -350,7 +350,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		AD00000B0000000000000001 /* Build configuration list for PBXProject "AgentDeck" */ = {
+		AD00000B0000000000000001 /* Build configuration list for PBXProject "Agentote" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AD00000C0000000000000001 /* Debug */,
@@ -359,7 +359,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		AD0000170000000000000001 /* Build configuration list for PBXNativeTarget "AgentDeckWidgets" */ = {
+		AD0000170000000000000001 /* Build configuration list for PBXNativeTarget "AgentoteWidgets" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AD00001E0000000000000001 /* Debug */,

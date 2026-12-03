@@ -1,6 +1,6 @@
-# AgentDeck Protocol Specification (v0.1)
+# Agentote Protocol Specification (v0.1)
 
-Mac mini `AgentDeck Hub` 与 iPhone/iPad SwiftUI App 之间使用统一的 **REST + WebSocket** 协议。所有底层 Agent（Claude Code、Antigravity、后续 Codex）均在服务端归一化为同一套数据模型。
+Mac mini `Agentote Hub` 与 iPhone/iPad SwiftUI App 之间使用统一的 **REST + WebSocket** 协议。所有底层 Agent（Claude Code、Antigravity、后续 Codex）均在服务端归一化为同一套数据模型。
 
 ## 1. 认证
 

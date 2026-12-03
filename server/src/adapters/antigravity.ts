@@ -187,7 +187,7 @@ export class AntigravityAdapter implements AgentAdapter {
         body: JSON.stringify({
           title: input.title,
           model: input.model || "flash",
-          tags: ["agent-deck"],
+          tags: ["agentote"],
           prompt: input.prompt ? [{ text: input.prompt }] : undefined,
         }),
       }

@@ -11,7 +11,7 @@ import type { ApprovalDecision, ApprovalRequest, SessionSummary } from "../src/p
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "agent-deck-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "agentote-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -219,7 +219,7 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
       ]);
 
       // 6. Workspace file browser + path traversal guard + quick exec
-      writeFileSync(join(root, "hello.txt"), "agent-deck-ok");
+      writeFileSync(join(root, "hello.txt"), "agentote-ok");
       const filesRes = await fetch(`${baseUrl}/api/sessions/claude_test_1/files`, {
         headers: { Authorization: `Bearer ${config.token}` },
       });
@@ -231,7 +231,7 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
         headers: { Authorization: `Bearer ${config.token}` },
       });
       const readJson = (await readRes.json()) as { fileContent: string };
-      expect(readJson.fileContent).toBe("agent-deck-ok");
+      expect(readJson.fileContent).toBe("agentote-ok");
 
       const escapeRes = await fetch(`${baseUrl}/api/sessions/claude_test_1/files?path=../../etc/passwd`, {
         headers: { Authorization: `Bearer ${config.token}` },

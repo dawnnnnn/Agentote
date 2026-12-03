@@ -350,7 +350,7 @@ export class CodexAdapter implements AgentAdapter {
     void this.pumpStdout(proc);
 
     await this.rpc("initialize", {
-      clientInfo: { name: "agent-deck", title: "AgentDeck Hub", version: "0.1.0" },
+      clientInfo: { name: "agentote", title: "Agentote Hub", version: "0.1.0" },
     });
     this.initialized = true;
   }

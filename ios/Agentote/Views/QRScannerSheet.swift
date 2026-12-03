@@ -8,7 +8,7 @@ struct PairingPayload {
     static func parse(_ raw: String) -> PairingPayload? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let components = URLComponents(string: trimmed),
-           components.scheme == "agentdeck",
+           components.scheme == "agentote",
            components.host == "pair",
            let url = components.queryItems?.first(where: { $0.name == "url" })?.value,
            let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
@@ -40,7 +40,7 @@ struct QRScannerSheet: View {
                         onPaired(payload)
                         dismiss()
                     } else {
-                        scanError = "Not an AgentDeck pairing QR code."
+                        scanError = "Not an Agentote pairing QR code."
                     }
                 } onError: { err in
                     scanError = err

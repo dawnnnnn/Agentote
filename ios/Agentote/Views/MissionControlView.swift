@@ -112,7 +112,7 @@ struct MissionControlView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("AgentDeck")
+        .navigationTitle("Agentote")
         .refreshable {
             await store.refreshSessions()
         }

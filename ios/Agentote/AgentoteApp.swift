@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct AgentDeckApp: App {
+struct AgentoteApp: App {
     @State private var store = AppStore()
 
     var body: some Scene {

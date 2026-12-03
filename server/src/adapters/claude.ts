@@ -362,7 +362,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           }
         : {
             behavior: "deny",
-            message: reason || "Denied from AgentDeck mobile app",
+            message: reason || "Denied from Agentote mobile app",
           };
 
       const frame = JSON.stringify({
