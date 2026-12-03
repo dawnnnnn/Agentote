@@ -1,0 +1,319 @@
+import SwiftUI
+
+struct SessionDetailView: View {
+    @Environment(AppStore.self) private var store
+    let session: SessionSummary
+
+    @State private var draft = ""
+    @State private var showDiff = false
+    @State private var showArtifacts = false
+    @State private var showFiles = false
+    @State private var showTerminal = false
+    @State private var dictation = SpeechDictation()
+
+    private var entries: [TimelineEntry] {
+        store.timelineBySession[session.id] ?? []
+    }
+
+    private var approvals: [ApprovalRequest] {
+        store.pendingApprovalsBySession[session.id] ?? []
+    }
+
+    private var suggestions: [String] {
+        store.suggestionsBySession[session.id] ?? []
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Compact metadata ribbon
+            HStack(spacing: 8) {
+                AgentBadge(agent: session.agent)
+                StatusPill(status: session.status)
+                if let branch = session.branch {
+                    Label(branch, systemImage: "arrow.triangle.branch")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let model = session.model {
+                    Text(model)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.bar)
+
+            Divider()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(entries) { entry in
+                            TimelineRowView(entry: entry)
+                                .id(entry.id)
+                        }
+                    }
+                    .padding(16)
+                }
+                .onChange(of: entries.count) { _, _ in
+                    if let lastId = entries.last?.id {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(lastId, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+
+            if let firstApproval = approvals.first {
+                ApprovalBarView(approval: firstApproval) { decision in
+                    Task {
+                        await store.respondApproval(
+                            sessionId: session.id,
+                            approvalId: firstApproval.id,
+                            decision: decision
+                        )
+                    }
+                }
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if !suggestions.isEmpty && !session.readOnly {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(suggestions, id: \.self) { text in
+                            Button {
+                                Task { await store.sendMessage(sessionId: session.id, text: text) }
+                            } label: {
+                                Label(text, systemImage: "arrow.up.right.circle")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                }
+            }
+
+            Divider()
+
+            if session.readOnly {
+                HStack(spacing: 8) {
+                    Image(systemName: "eye.fill")
+                        .foregroundStyle(DeckTheme.antigravityColor)
+                    Text("Live desktop mirror · Watching Mac mini transcript")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Artifacts") { showArtifacts = true }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(.bar)
+            } else {
+                HStack(alignment: .bottom, spacing: 10) {
+                    Button {
+                        dictation.toggle { spoken in
+                            draft = spoken
+                        }
+                    } label: {
+                        Image(systemName: dictation.isRecording ? "waveform.circle.fill" : "mic.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(dictation.isRecording ? DeckTheme.danger : .secondary)
+                    }
+
+                    TextField(
+                        dictation.isRecording ? "Listening…" : "Message \(session.agent.shortName)…",
+                        text: $draft,
+                        axis: .vertical
+                    )
+                        .lineLimit(1...5)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+
+                    if session.status == .running {
+                        Button {
+                            Task { await store.cancelSession(sessionId: session.id) }
+                        } label: {
+                            Image(systemName: "stop.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(DeckTheme.danger)
+                        }
+                    } else {
+                        Button {
+                            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !text.isEmpty else { return }
+                            draft = ""
+                            Task { await store.sendMessage(sessionId: session.id, text: text) }
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.title2)
+                        }
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(.bar)
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(session.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        showFiles = true
+                    } label: {
+                        Label("Browse Files", systemImage: "folder")
+                    }
+                    Button {
+                        showTerminal = true
+                    } label: {
+                        Label("Quick Terminal", systemImage: "terminal")
+                    }
+                    if session.agent == .antigravity {
+                        Button {
+                            showArtifacts = true
+                        } label: {
+                            Label("Artifacts", systemImage: "doc.richtext")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+
+                Button {
+                    showDiff = true
+                } label: {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                }
+            }
+        }
+        .sheet(isPresented: $showDiff) {
+            DiffSheetView(sessionId: session.id)
+        }
+        .sheet(isPresented: $showArtifacts) {
+            ArtifactsSheetView(sessionId: session.id)
+        }
+        .sheet(isPresented: $showFiles) {
+            FilesSheetView(sessionId: session.id)
+        }
+        .sheet(isPresented: $showTerminal) {
+            QuickTerminalSheetView(sessionId: session.id)
+        }
+        .task(id: session.id) {
+            await store.openSession(session.id)
+        }
+    }
+}
+
+private struct TimelineRowView: View {
+    let entry: TimelineEntry
+    @State private var isExpanded = false
+
+    var body: some View {
+        switch entry.kind {
+        case .userMessage(let text):
+            HStack {
+                Spacer(minLength: 44)
+                Text(text)
+                    .font(.body)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(DeckTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+
+        case .assistantMessage(let text, let isStreaming):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(LocalizedStringKey(text))
+                    .font(.body)
+                    .textSelection(.enabled)
+                if isStreaming {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+        case .thinking(let text):
+            DisclosureGroup(isExpanded: $isExpanded) {
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+            } label: {
+                Label("Thinking", systemImage: "brain.head.profile")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+
+        case .toolCall(_, let name, let inputSummary, let output, let status):
+            DisclosureGroup(isExpanded: $isExpanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !inputSummary.isEmpty {
+                        Text(inputSummary)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let output, !output.isEmpty {
+                        Divider()
+                        Text(output)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.top, 6)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: status == "error" ? "xmark.circle.fill" : (status == "running" ? "bolt.circle.fill" : "checkmark.circle.fill"))
+                        .foregroundStyle(status == "error" ? DeckTheme.danger : (status == "running" ? DeckTheme.running : DeckTheme.success))
+                    Text(name)
+                        .font(.caption.monospaced().weight(.semibold))
+                    if !inputSummary.isEmpty {
+                        Text(inputSummary.replacingOccurrences(of: "\n", with: " "))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+            )
+
+        case .systemNotice(let text, let isError):
+            Label(text, systemImage: isError ? "exclamationmark.octagon.fill" : "info.circle")
+                .font(.caption)
+                .foregroundStyle(isError ? DeckTheme.danger : .secondary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((isError ? DeckTheme.danger : Color.secondary).opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}

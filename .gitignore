@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+ios/.build/
+xcuserdata/
+*.xcuserstate
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

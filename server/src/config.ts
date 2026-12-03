@@ -1,0 +1,73 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+
+export interface HubConfig {
+  host: string;
+  port: number;
+  token: string;
+  dataDir: string;
+  dbPath: string;
+  claudeBin: string;
+  codexBin: string;
+  agyBin: string;
+  antigravityBrainDir: string;
+  antigravityLsAddress?: string;
+  antigravityCsrfToken?: string;
+  barkUrl?: string;
+  workspaceRoots: string[];
+}
+
+interface PersistedConfig {
+  token: string;
+  barkUrl?: string;
+  workspaceRoots?: string[];
+}
+
+export function loadConfig(): HubConfig {
+  const home = homedir();
+  const dataDir = process.env.AGENT_DECK_DATA_DIR || join(home, ".agent-deck");
+  mkdirSync(dataDir, { recursive: true });
+
+  const configPath = join(dataDir, "config.json");
+  let persisted: PersistedConfig;
+
+  if (existsSync(configPath)) {
+    persisted = JSON.parse(readFileSync(configPath, "utf8")) as PersistedConfig;
+  } else {
+    persisted = {
+      token: randomBytes(24).toString("hex"),
+      workspaceRoots: [
+        join(home, "Mist", "labs"),
+        join(home, "Projects"),
+        home,
+      ].filter((dir) => existsSync(dir)),
+    };
+    writeFileSync(configPath, JSON.stringify(persisted, null, 2), {
+      mode: 0o600,
+    });
+  }
+
+  const defaultClaude = existsSync(join(home, ".local", "bin", "claude"))
+    ? join(home, ".local", "bin", "claude")
+    : "claude";
+
+  return {
+    host: process.env.AGENT_DECK_HOST || "0.0.0.0",
+    port: Number(process.env.AGENT_DECK_PORT || 8787),
+    token: process.env.AGENT_DECK_TOKEN || persisted.token,
+    dataDir,
+    dbPath: process.env.AGENT_DECK_DB_PATH || join(dataDir, "hub.sqlite"),
+    claudeBin: process.env.CLAUDE_BIN || defaultClaude,
+    codexBin: process.env.CODEX_BIN || "codex",
+    agyBin: process.env.AGY_BIN || "agy",
+    antigravityBrainDir:
+      process.env.ANTIGRAVITY_BRAIN_DIR ||
+      join(home, ".gemini", "antigravity", "brain"),
+    antigravityLsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+    antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
+    barkUrl: process.env.AGENT_DECK_BARK_URL || persisted.barkUrl,
+    workspaceRoots: persisted.workspaceRoots || [home],
+  };
+}

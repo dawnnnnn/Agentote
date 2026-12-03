@@ -1,0 +1,459 @@
+import { randomUUID } from "node:crypto";
+import type { Subprocess } from "bun";
+import type { HubConfig } from "../config";
+import type {
+  AdapterHealth,
+  ApprovalDecision,
+  ApprovalRequest,
+  CreateSessionInput,
+  HubEventType,
+  SessionSummary,
+} from "../protocol/types";
+import { getGitBranch, getWorkspaceDiff } from "../services/git";
+import type { AdapterCallbacks, AgentAdapter } from "./base";
+
+export interface ParsedCodexMessage {
+  kind: "notification" | "server_request" | "response" | "ignore";
+  threadId?: string;
+  eventType?: HubEventType;
+  payload?: Record<string, unknown>;
+  requestId?: string | number;
+  method?: string;
+  result?: unknown;
+  error?: { message?: string };
+}
+
+/**
+ * Pure parser for `codex app-server` JSON-RPC 2.0 NDJSON frames.
+ */
+export function parseCodexFrame(line: string): ParsedCodexMessage {
+  const trimmed = line.trim();
+  if (!trimmed) return { kind: "ignore" };
+
+  let msg: Record<string, unknown>;
+  try {
+    msg = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return { kind: "ignore" };
+  }
+
+  // JSON-RPC response to one of our ClientRequests
+  if ("id" in msg && !("method" in msg)) {
+    return {
+      kind: "response",
+      requestId: msg.id as string | number,
+      result: msg.result,
+      error: msg.error as { message?: string } | undefined,
+    };
+  }
+
+  const method = String(msg.method || "");
+  const params = (msg.params ?? {}) as Record<string, unknown>;
+  const threadId =
+    typeof params.threadId === "string"
+      ? params.threadId
+      : typeof (params.thread as Record<string, unknown> | undefined)?.id === "string"
+        ? String((params.thread as Record<string, unknown>).id)
+        : undefined;
+
+  // Server-initiated request (needs JSON-RPC response from client)
+  if ("id" in msg && "method" in msg) {
+    if (
+      method === "item/commandExecution/requestApproval" ||
+      method === "item/fileChange/requestApproval"
+    ) {
+      const isCmd = method === "item/commandExecution/requestApproval";
+      const command = typeof params.command === "string" ? params.command : undefined;
+      const reason = typeof params.reason === "string" ? params.reason : undefined;
+      const summary = command || reason || JSON.stringify(params).slice(0, 240);
+
+      return {
+        kind: "server_request",
+        requestId: msg.id as string | number,
+        method,
+        threadId,
+        eventType: "approval.request",
+        payload: {
+          toolName: isCmd ? "CodexCommand" : "CodexFileChange",
+          title: isCmd ? "Run Codex command" : "Apply file changes",
+          summary,
+          input: params,
+        },
+      };
+    }
+    return {
+      kind: "server_request",
+      requestId: msg.id as string | number,
+      method,
+      threadId,
+      payload: params,
+    };
+  }
+
+  // Server notifications
+  switch (method) {
+    case "item/agentMessage/delta":
+      return {
+        kind: "notification",
+        threadId,
+        eventType: "message.delta",
+        payload: { text: String(params.delta ?? "") },
+      };
+
+    case "item/reasoning/summaryTextDelta":
+    case "item/reasoning/textDelta":
+      return {
+        kind: "notification",
+        threadId,
+        eventType: "thinking.delta",
+        payload: { text: String(params.delta ?? "") },
+      };
+
+    case "item/started":
+    case "item/completed": {
+      const item = (params.item ?? {}) as Record<string, unknown>;
+      const itemType = String(item.type || "");
+      const done = method === "item/completed";
+
+      if (itemType === "agentMessage" && done && typeof item.text === "string") {
+        return {
+          kind: "notification",
+          threadId,
+          eventType: "message.done",
+          payload: { text: item.text },
+        };
+      }
+      if (itemType === "commandExecution" || itemType === "fileChange" || itemType === "mcpToolCall") {
+        return {
+          kind: "notification",
+          threadId,
+          eventType: "tool.call",
+          payload: {
+            toolUseId: String(item.id || randomUUID()),
+            name: itemType === "commandExecution" ? "Bash" : itemType,
+            input: item,
+            output: typeof item.aggregatedOutput === "string" ? item.aggregatedOutput.slice(0, 4000) : undefined,
+            status: done ? (item.status === "failed" ? "error" : "done") : "running",
+          },
+        };
+      }
+      return { kind: "ignore" };
+    }
+
+    case "turn/started":
+      return {
+        kind: "notification",
+        threadId,
+        eventType: "session.status",
+        payload: { status: "running", turnId: (params.turn as Record<string, unknown> | undefined)?.id },
+      };
+
+    case "turn/completed": {
+      const turn = (params.turn ?? {}) as Record<string, unknown>;
+      const isError = turn.status === "failed";
+      return {
+        kind: "notification",
+        threadId,
+        eventType: "session.status",
+        payload: { status: isError ? "error" : "completed", turnId: turn.id },
+      };
+    }
+
+    case "error":
+      return {
+        kind: "notification",
+        threadId,
+        eventType: "error",
+        payload: { message: String(params.message ?? JSON.stringify(params)) },
+      };
+
+    default:
+      return { kind: "ignore" };
+  }
+}
+
+interface PendingRpc {
+  resolve: (result: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+export class CodexAdapter implements AgentAdapter {
+  readonly kind = "codex" as const;
+
+  private proc: Subprocess<"pipe", "pipe", "pipe"> | null = null;
+  private initialized = false;
+  private nextRpcId = 1;
+  private readonly pendingRpc = new Map<number | string, PendingRpc>();
+  private readonly threadToSession = new Map<string, string>();
+  private readonly activeTurnByThread = new Map<string, string>();
+  private readonly pendingApprovals = new Map<string, { rpcId: string | number; threadId: string }>();
+
+  constructor(
+    private readonly config: HubConfig,
+    private readonly callbacks: AdapterCallbacks
+  ) {}
+
+  async health(): Promise<AdapterHealth> {
+    try {
+      const proc = Bun.spawn([this.config.codexBin, "--version"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const stdout = (await new Response(proc.stdout).text()).trim();
+      const code = await proc.exited;
+      return {
+        kind: "codex",
+        available: code === 0,
+        mode: "app-server JSON-RPC",
+        version: stdout.split("\n").pop()?.trim(),
+      };
+    } catch (err) {
+      return {
+        kind: "codex",
+        available: false,
+        mode: "app-server JSON-RPC",
+        detail: String(err),
+      };
+    }
+  }
+
+  async createSession(input: CreateSessionInput): Promise<SessionSummary> {
+    await this.ensureServer();
+
+    const startRes = (await this.rpc("thread/start", {
+      cwd: input.cwd,
+      model: input.model || undefined,
+      approvalPolicy: input.permissionMode === "acceptEdits" ? "never" : "on-request",
+    })) as { thread?: { id: string; model?: string } };
+
+    const threadId = startRes?.thread?.id || randomUUID();
+    const sessionId = `codex_${threadId}`;
+    this.threadToSession.set(threadId, sessionId);
+
+    const now = new Date().toISOString();
+    const branch = await getGitBranch(input.cwd);
+    const title =
+      input.title?.trim() ||
+      (input.prompt ? input.prompt.slice(0, 48) : "Codex Session");
+
+    const session = this.callbacks.upsertSession({
+      id: sessionId,
+      externalId: threadId,
+      agent: "codex",
+      title,
+      cwd: input.cwd,
+      branch,
+      model: input.model || startRes?.thread?.model,
+      status: input.prompt ? "running" : "idle",
+      readOnly: false,
+      lastMessagePreview: input.prompt?.slice(0, 120),
+      changedFilesCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    if (input.prompt?.trim()) {
+      await this.sendMessage(session, input.prompt.trim());
+    }
+
+    return session;
+  }
+
+  async sendMessage(session: SessionSummary, text: string): Promise<void> {
+    await this.ensureServer();
+    this.threadToSession.set(session.externalId, session.id);
+
+    this.callbacks.emitEvent(session.id, "message.user", { text });
+    this.callbacks.updateSession(session.id, {
+      status: "running",
+      lastMessagePreview: text.slice(0, 120),
+    });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "running" });
+
+    await this.rpc("turn/start", {
+      threadId: session.externalId,
+      input: [{ type: "text", text }],
+    });
+  }
+
+  async respondApproval(
+    session: SessionSummary,
+    approval: ApprovalRequest,
+    decision: ApprovalDecision
+  ): Promise<void> {
+    const mapped =
+      decision === "allow"
+        ? "accept"
+        : decision === "always"
+          ? "acceptForSession"
+          : "decline";
+
+    const pending = this.pendingApprovals.get(approval.id);
+    this.pendingApprovals.delete(approval.id);
+
+    this.callbacks.resolveApproval(approval.id, decision === "deny" ? "denied" : "allowed");
+    this.callbacks.emitEvent(session.id, "approval.resolved", {
+      approvalId: approval.id,
+      decision,
+    });
+
+    if (pending && this.proc) {
+      const responseFrame = JSON.stringify({
+        jsonrpc: "2.0",
+        id: pending.rpcId,
+        result: { decision: mapped },
+      });
+      this.proc.stdin.write(`${responseFrame}\n`);
+      await this.proc.stdin.flush();
+    }
+
+    this.callbacks.updateSession(session.id, { status: "running" });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "running" });
+  }
+
+  async cancel(session: SessionSummary): Promise<void> {
+    const turnId = this.activeTurnByThread.get(session.externalId);
+    if (!turnId) return;
+    try {
+      await this.rpc("turn/interrupt", {
+        threadId: session.externalId,
+        turnId,
+      });
+    } catch {
+      // ignore if turn already finished
+    }
+    this.callbacks.updateSession(session.id, { status: "idle" });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "idle" });
+  }
+
+  async stop(): Promise<void> {
+    if (this.proc) {
+      try {
+        this.proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      this.proc = null;
+      this.initialized = false;
+    }
+  }
+
+  private async ensureServer(): Promise<void> {
+    if (this.proc && this.proc.exitCode === null && this.initialized) return;
+
+    const proc = Bun.spawn([this.config.codexBin, "app-server", "--stdio"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    this.proc = proc;
+    void this.pumpStdout(proc);
+
+    await this.rpc("initialize", {
+      clientInfo: { name: "agent-deck", title: "AgentDeck Hub", version: "0.1.0" },
+    });
+    this.initialized = true;
+  }
+
+  private rpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (!this.proc) {
+      return Promise.reject(new Error("Codex app-server is not running"));
+    }
+    const id = this.nextRpcId++;
+    const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+
+    return new Promise((resolve, reject) => {
+      this.pendingRpc.set(id, { resolve, reject });
+      this.proc!.stdin.write(`${frame}\n`);
+      void this.proc!.stdin.flush();
+    });
+  }
+
+  private async pumpStdout(proc: Subprocess<"pipe", "pipe", "pipe">): Promise<void> {
+    const reader = proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let nlIdx = buffer.indexOf("\n");
+        while (nlIdx !== -1) {
+          const line = buffer.slice(0, nlIdx);
+          buffer = buffer.slice(nlIdx + 1);
+          this.handleLine(line);
+          nlIdx = buffer.indexOf("\n");
+        }
+      }
+    } catch {
+      // ignore stream close
+    }
+  }
+
+  private handleLine(line: string): void {
+    const parsed = parseCodexFrame(line);
+
+    if (parsed.kind === "response" && parsed.requestId !== undefined) {
+      const pending = this.pendingRpc.get(parsed.requestId);
+      if (pending) {
+        this.pendingRpc.delete(parsed.requestId);
+        if (parsed.error) {
+          pending.reject(new Error(parsed.error.message || "Codex RPC error"));
+        } else {
+          pending.resolve(parsed.result);
+        }
+      }
+      return;
+    }
+
+    if (!parsed.threadId) return;
+    const sessionId = this.threadToSession.get(parsed.threadId) ?? `codex_${parsed.threadId}`;
+
+    if (parsed.kind === "server_request" && parsed.eventType === "approval.request" && parsed.requestId !== undefined) {
+      const approvalId = `codex_apr_${parsed.requestId}`;
+      this.pendingApprovals.set(approvalId, {
+        rpcId: parsed.requestId,
+        threadId: parsed.threadId,
+      });
+
+      const approval: ApprovalRequest = {
+        id: approvalId,
+        sessionId,
+        toolName: String(parsed.payload?.toolName || "Codex"),
+        title: String(parsed.payload?.title || "Approval required"),
+        summary: String(parsed.payload?.summary || ""),
+        input: (parsed.payload?.input as Record<string, unknown>) ?? {},
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      };
+      this.callbacks.registerApproval(approval);
+      this.callbacks.updateSession(sessionId, { status: "waiting_approval" });
+      this.callbacks.emitEvent(sessionId, "session.status", { status: "waiting_approval" });
+      this.callbacks.emitEvent(sessionId, "approval.request", { approval });
+      return;
+    }
+
+    if (parsed.kind === "notification" && parsed.eventType && parsed.payload) {
+      if (parsed.eventType === "session.status") {
+        const status = parsed.payload.status as SessionSummary["status"];
+        if (typeof parsed.payload.turnId === "string") {
+          this.activeTurnByThread.set(parsed.threadId, parsed.payload.turnId);
+        }
+        const updated = this.callbacks.updateSession(sessionId, { status });
+        if (status === "completed" && updated) {
+          void getWorkspaceDiff(updated.cwd).then((diff) => {
+            this.callbacks.updateSession(sessionId, { changedFilesCount: diff.files.length });
+          });
+        }
+      } else if (parsed.eventType === "message.done" && typeof parsed.payload.text === "string") {
+        this.callbacks.updateSession(sessionId, {
+          lastMessagePreview: parsed.payload.text.slice(0, 140),
+        });
+      }
+      this.callbacks.emitEvent(sessionId, parsed.eventType, parsed.payload);
+    }
+  }
+}

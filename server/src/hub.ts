@@ -1,0 +1,273 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import type { HubConfig } from "./config";
+import type {
+  AdapterHealth,
+  AgentKind,
+  ApprovalDecision,
+  ApprovalRequest,
+  ArtifactItem,
+  CreateSessionInput,
+  HubEvent,
+  HubEventType,
+  SessionSummary,
+  WorkspaceDiff,
+} from "./protocol/types";
+import { HubStore } from "./store/db";
+import type { AdapterCallbacks, AgentAdapter } from "./adapters/base";
+import { ClaudeCodeAdapter } from "./adapters/claude";
+import { CodexAdapter } from "./adapters/codex";
+import { AntigravityAdapter } from "./adapters/antigravity";
+import { getWorkspaceDiff } from "./services/git";
+import { browseWorkspace, runQuickCommand, type FileBrowserResult, type QuickExecResult } from "./services/files";
+import { Notifier } from "./services/notifier";
+
+export type EventListener = (event: HubEvent) => void;
+export type SessionListListener = (session: SessionSummary) => void;
+
+export class AgentHub {
+  readonly store: HubStore;
+  private readonly adapters = new Map<AgentKind, AgentAdapter>();
+  private readonly notifier: Notifier;
+  private readonly eventListeners = new Set<EventListener>();
+  private readonly sessionListeners = new Set<SessionListListener>();
+
+  constructor(private readonly config: HubConfig) {
+    this.store = new HubStore(config.dbPath);
+    this.notifier = new Notifier(config.barkUrl);
+
+    const callbacks: AdapterCallbacks = {
+      upsertSession: (session) => {
+        const saved = this.store.upsertSession(session);
+        this.broadcastSession(saved);
+        return saved;
+      },
+      updateSession: (sessionId, patch) => {
+        const updated = this.store.updateSessionFields(sessionId, patch);
+        if (updated) {
+          this.broadcastSession(updated);
+          if (patch.status === "completed") {
+            void this.notifier.notify({
+              title: `${updated.title} · Done`,
+              body: updated.lastMessagePreview || "Agent finished its turn.",
+              level: "active",
+            });
+          } else if (patch.status === "error") {
+            void this.notifier.notify({
+              title: `${updated.title} · Error`,
+              body: "Agent encountered an error and needs attention.",
+              level: "timeSensitive",
+            });
+          }
+        }
+        return updated;
+      },
+      emitEvent: (sessionId, type, payload, timestamp) => {
+        this.recordAndBroadcastEvent(sessionId, type, payload, timestamp);
+      },
+      registerApproval: (approval) => {
+        this.store.createApproval(approval);
+        const session = this.store.getSession(approval.sessionId);
+        if (session) this.broadcastSession(session);
+        void this.notifier.notify({
+          title: `Approval needed · ${approval.toolName}`,
+          body: approval.summary,
+          level: "timeSensitive",
+        });
+      },
+      resolveApproval: (approvalId, status) => {
+        const resolved = this.store.resolveApproval(approvalId, status);
+        if (resolved) {
+          const session = this.store.getSession(resolved.sessionId);
+          if (session) this.broadcastSession(session);
+        }
+      },
+    };
+
+    this.registerAdapter(new ClaudeCodeAdapter(config, callbacks));
+    this.registerAdapter(new CodexAdapter(config, callbacks));
+    this.registerAdapter(new AntigravityAdapter(config, callbacks));
+  }
+
+  registerAdapter(adapter: AgentAdapter): void {
+    this.adapters.set(adapter.kind, adapter);
+  }
+
+  async start(): Promise<void> {
+    for (const adapter of this.adapters.values()) {
+      if (adapter.start) {
+        await adapter.start();
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    for (const adapter of this.adapters.values()) {
+      if (adapter.stop) {
+        await adapter.stop();
+      }
+    }
+    this.store.close();
+  }
+
+  onEvent(listener: EventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
+  }
+
+  onSessionUpdate(listener: SessionListListener): () => void {
+    this.sessionListeners.add(listener);
+    return () => this.sessionListeners.delete(listener);
+  }
+
+  async getHealth(): Promise<{
+    ok: boolean;
+    serverVersion: string;
+    adapters: AdapterHealth[];
+  }> {
+    const healths = await Promise.all(
+      Array.from(this.adapters.values()).map((a) => a.health())
+    );
+    return {
+      ok: true,
+      serverVersion: "0.1.0",
+      adapters: healths,
+    };
+  }
+
+  listSessions(): SessionSummary[] {
+    return this.store.listSessions();
+  }
+
+  getSessionDetail(sessionId: string): {
+    session: SessionSummary;
+    pendingApprovals: ApprovalRequest[];
+  } | null {
+    const session = this.store.getSession(sessionId);
+    if (!session) return null;
+    return {
+      session,
+      pendingApprovals: this.store.listPendingApprovals(sessionId),
+    };
+  }
+
+  getEvents(sessionId: string, afterSeq = 0): HubEvent[] {
+    return this.store.getEvents(sessionId, afterSeq);
+  }
+
+  async createSession(input: CreateSessionInput): Promise<SessionSummary> {
+    const adapter = this.adapters.get(input.agent);
+    if (!adapter) {
+      throw new Error(`Unsupported agent kind: ${input.agent}`);
+    }
+    return adapter.createSession(input);
+  }
+
+  async sendMessage(sessionId: string, text: string): Promise<void> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const adapter = this.adapters.get(session.agent);
+    if (!adapter) throw new Error(`No adapter for agent: ${session.agent}`);
+    await adapter.sendMessage(session, text);
+  }
+
+  async respondApproval(
+    sessionId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+    reason?: string
+  ): Promise<void> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const approval = this.store.getApproval(approvalId);
+    if (!approval) throw new Error(`Approval not found: ${approvalId}`);
+    const adapter = this.adapters.get(session.agent);
+    if (!adapter) throw new Error(`No adapter for agent: ${session.agent}`);
+    await adapter.respondApproval(session, approval, decision, reason);
+  }
+
+  async cancelSession(sessionId: string): Promise<void> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const adapter = this.adapters.get(session.agent);
+    if (!adapter) return;
+    await adapter.cancel(session);
+  }
+
+  async getDiff(sessionId: string): Promise<WorkspaceDiff> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const diff = await getWorkspaceDiff(session.cwd);
+    this.store.updateSessionFields(sessionId, {
+      branch: diff.branch,
+      changedFilesCount: diff.files.length,
+    });
+    return diff;
+  }
+
+  async getArtifacts(sessionId: string): Promise<ArtifactItem[]> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const adapter = this.adapters.get(session.agent);
+    if (!adapter?.getArtifacts) return [];
+    return adapter.getArtifacts(session);
+  }
+
+  browseFiles(sessionId: string, relPath = ""): FileBrowserResult {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    return browseWorkspace(session.cwd, relPath);
+  }
+
+  async execCommand(sessionId: string, command: string): Promise<QuickExecResult> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    return runQuickCommand(session.cwd, command);
+  }
+
+  listWorkspaces(): Array<{ name: string; path: string }> {
+    const seen = new Set<string>();
+    const results: Array<{ name: string; path: string }> = [];
+
+    for (const root of this.config.workspaceRoots) {
+      if (!existsSync(root)) continue;
+      if (!seen.has(root)) {
+        seen.add(root);
+        results.push({ name: root.split("/").pop() || root, path: root });
+      }
+      try {
+        const entries = readdirSync(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+          const full = join(root, entry.name);
+          if (seen.has(full)) continue;
+          seen.add(full);
+          results.push({ name: entry.name, path: full });
+        }
+      } catch {
+        // ignore unreadable dir
+      }
+    }
+
+    return results.slice(0, 40);
+  }
+
+  private recordAndBroadcastEvent(
+    sessionId: string,
+    type: HubEventType,
+    payload: Record<string, unknown>,
+    timestamp?: string
+  ): HubEvent {
+    const ev = this.store.appendEvent(sessionId, type, payload, timestamp);
+    for (const listener of this.eventListeners) {
+      listener(ev);
+    }
+    return ev;
+  }
+
+  private broadcastSession(session: SessionSummary): void {
+    for (const listener of this.sessionListeners) {
+      listener(session);
+    }
+  }
+}
