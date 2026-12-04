@@ -273,6 +273,35 @@ export class CodexAdapter implements AgentAdapter {
         if (typeof payload.id === "string") threadId = payload.id;
         if (typeof payload.cwd === "string") cwd = payload.cwd;
         if (typeof payload.timestamp === "string") firstTs = payload.timestamp;
+      } else if (type === "response_item" && payload.type === "message") {
+        const role = String(payload.role || "");
+        const content = Array.isArray(payload.content) ? payload.content : [];
+        const text = content
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
+          .map((c) => (typeof c.text === "string" ? c.text : ""))
+          .join("\n")
+          .trim();
+
+        if (!text) continue;
+        if (role === "user") {
+          const isInjected =
+            text.startsWith("<environment_context>") ||
+            text.startsWith("<permissions") ||
+            text.startsWith("<INSTRUCTIONS") ||
+            text.startsWith("<app-context>") ||
+            text.startsWith("<collaboration_mode>") ||
+            text.startsWith("<tools>") ||
+            text.startsWith("<external_") ||
+            text.startsWith("# AGENTS.md instructions");
+          if (!isInjected) {
+            if (!title) title = text.split("\n")[0].slice(0, 56);
+            preview = text.slice(0, 120);
+            importedEvents.push({ type: "message.user", payload: { text }, ts });
+          }
+        } else if (role === "assistant") {
+          preview = text.slice(0, 140);
+          importedEvents.push({ type: "message.done", payload: { text }, ts });
+        }
       } else if (type === "event_msg") {
         const evType = String(payload.type || "");
         const message = typeof payload.message === "string" ? payload.message.trim() : "";
