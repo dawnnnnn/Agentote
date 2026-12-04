@@ -4,6 +4,8 @@
   --bg-sidebar: #16171a;
   --bg-card: #1a1b1f;
   --bg-elevated: #22242a;
+  --bg-inspector: #0e0f12;
+  --bg-code: #14151a;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.14);
   --text-primary: #f4f4f6;
@@ -16,6 +18,35 @@
   --success: #2ec07a;
   --warning: #f59e23;
   --danger: #eb4d52;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --font-size-base: 13.5px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-main: #ffffff;
+  --bg-sidebar: #f5f5f7;
+  --bg-card: #f2f3f5;
+  --bg-elevated: #e8eaee;
+  --bg-inspector: #fafafa;
+  --bg-code: #f4f5f8;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --text-primary: #14151a;
+  --text-secondary: #5c606c;
+  --text-muted: #8b909e;
+}
+
+:root[data-editor="monokai"] {
+  --bg-code: #272822;
+}
+
+:root[data-editor="onedark"] {
+  --bg-code: #21252b;
+}
+
+:root[data-editor="github-light"] {
+  --bg-code: #f6f8fa;
 }
 
 * {
@@ -31,7 +62,8 @@ body,
   height: 100%;
   background: var(--bg-main);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
+  font-size: var(--font-size-base);
   overflow: hidden;
 }
 
@@ -476,7 +508,7 @@ body,
 .inspector-pane {
   height: 100%;
   border-left: 1px solid var(--border-subtle);
-  background: #0e0f12;
+  background: var(--bg-inspector);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -512,7 +544,7 @@ body,
 }
 
 .markdown-prose {
-  font-size: 13.5px;
+  font-size: var(--font-size-base);
   line-height: 1.65;
   color: var(--text-primary);
   word-break: break-word;
@@ -560,7 +592,7 @@ body,
   margin: 10px 0;
   padding: 10px 12px;
   border-radius: 10px;
-  background: #14151a;
+  background: var(--bg-code);
   border: 1px solid var(--border-subtle);
   overflow-x: auto;
 }
@@ -574,7 +606,7 @@ body,
 .diff-file-card {
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  background: #121318;
+  background: var(--bg-code);
   overflow: hidden;
   margin-bottom: 12px;
 }

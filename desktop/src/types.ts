@@ -126,6 +126,17 @@ export interface HubLocalInfo {
   homeDir: string;
 }
 
+export type ColorMode = "system" | "dark" | "light";
+export type EditorTheme = "midnight" | "monokai" | "onedark" | "github-light";
+export type FontStyle = "system" | "serif" | "mono";
+
+export interface AppearanceSettings {
+  colorMode: ColorMode;
+  editorTheme: EditorTheme;
+  fontStyle: FontStyle;
+  fontSize: number;
+}
+
 export type TimelineEntry =
   | { id: string; kind: "user"; text: string }
   | { id: string; kind: "assistant"; text: string; isStreaming: boolean }

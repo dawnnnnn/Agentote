@@ -6,14 +6,13 @@ import {
   stopLocalHub,
 } from "./api";
 import { HomeComposer } from "./components/HomeComposer";
-import {
-  HubSettingsModal,
-  PairPhoneModal,
-} from "./components/Modals";
+import { PairPhoneModal } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
+import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { SplitResizer } from "./components/SplitResizer";
 import type {
+  AppearanceSettings,
   ApprovalDecision,
   ApprovalRequest,
   HealthResponse,
@@ -45,6 +44,50 @@ export function App() {
     const saved = Number(localStorage.getItem("agentote.sidebarWidth"));
     return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 268;
   });
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() => {
+    try {
+      const raw = localStorage.getItem("agentote.appearance");
+      if (raw) return JSON.parse(raw) as AppearanceSettings;
+    } catch {
+      // ignore
+    }
+    return {
+      colorMode: "system",
+      editorTheme: "midnight",
+      fontStyle: "system",
+      fontSize: 13.5,
+    };
+  });
+
+  useEffect(() => {
+    localStorage.setItem("agentote.appearance", JSON.stringify(appearance));
+    const root = document.documentElement;
+    const applyTheme = (isDark: boolean) => {
+      root.dataset.theme = isDark ? "dark" : "light";
+    };
+
+    if (appearance.colorMode === "system") {
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      applyTheme(mq.matches);
+      const handler = (e: MediaQueryListEvent) => applyTheme(e.matches);
+      mq.addEventListener("change", handler);
+      return () => mq.removeEventListener("change", handler);
+    } else {
+      applyTheme(appearance.colorMode === "dark");
+    }
+  }, [appearance]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.editor = appearance.editorTheme;
+    const fontMap = {
+      system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif',
+      serif: 'Georgia, "Times New Roman", "Songti SC", serif',
+      mono: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+    };
+    root.style.setProperty("--font-sans", fontMap[appearance.fontStyle]);
+    root.style.setProperty("--font-size-base", `${appearance.fontSize}px`);
+  }, [appearance.editorTheme, appearance.fontStyle, appearance.fontSize]);
 
   const resizeSidebar = (dx: number) => {
     setSidebarWidth((w) => {
@@ -347,12 +390,15 @@ export function App() {
       )}
 
       {modal === "settings" && (
-        <HubSettingsModal
+        <SettingsModal
           health={health}
+          pairInfo={pairInfo}
           localInfo={localInfo}
           isConnected={isConnected}
-          onStart={(dir) => bootstrap(dir)}
-          onStop={async () => {
+          appearance={appearance}
+          onChangeAppearance={setAppearance}
+          onStartHub={(dir) => bootstrap(dir)}
+          onStopHub={async () => {
             const info = await stopLocalHub();
             setLocalInfo(info);
             setIsConnected(false);
