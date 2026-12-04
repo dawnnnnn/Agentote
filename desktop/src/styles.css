@@ -22,7 +22,7 @@
   --diff-hunk-fg: #9ba6ff;
   --accent: #5c6bf9;
   --claude: #e37840;
-  --codex: #24b885;
+  --codex: var(--text-primary);
   --agy: #528ffc;
   --success: #2ec07a;
   --warning: #f59e23;

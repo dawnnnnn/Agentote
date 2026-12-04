@@ -4,7 +4,7 @@ enum DeckTheme {
     static let accent = Color(red: 0.36, green: 0.42, blue: 0.98)
     static let claudeColor = Color(red: 0.89, green: 0.47, blue: 0.25)
     static let antigravityColor = Color(red: 0.32, green: 0.56, blue: 0.99)
-    static let codexColor = Color(red: 0.14, green: 0.72, blue: 0.52)
+    static let codexColor = Color.primary
 
     static let attention = Color(red: 0.96, green: 0.62, blue: 0.14)
     static let running = Color(red: 0.32, green: 0.56, blue: 0.99)

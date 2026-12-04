@@ -25,6 +25,19 @@ export interface ParsedCodexMessage {
   error?: { message?: string };
 }
 
+function isInjectedCodexPrompt(text: string): boolean {
+  return (
+    text.startsWith("<environment_context>") ||
+    text.startsWith("<permissions") ||
+    text.startsWith("<INSTRUCTIONS") ||
+    text.startsWith("<app-context>") ||
+    text.startsWith("<collaboration_mode>") ||
+    text.startsWith("<tools>") ||
+    text.startsWith("<external_") ||
+    text.startsWith("# AGENTS.md instructions")
+  );
+}
+
 /**
  * Pure parser for `codex app-server` JSON-RPC 2.0 NDJSON frames.
  */
@@ -191,7 +204,11 @@ export class CodexAdapter implements AgentAdapter {
   private readonly activeTurnByThread = new Map<string, string>();
   private readonly pendingApprovals = new Map<string, { rpcId: string | number; threadId: string }>();
   private readonly syncedFiles = new Map<string, number>();
+  private readonly syncedThreadUpdatedAt = new Map<string, number>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private appServerSyncInFlight = false;
+  private startingServer: Promise<void> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly config: HubConfig,
@@ -199,8 +216,207 @@ export class CodexAdapter implements AgentAdapter {
   ) {}
 
   async start(): Promise<void> {
+    this.stopped = false;
     this.syncLocalSessions();
-    this.pollTimer = setInterval(() => this.syncLocalSessions(), 5000);
+    void this.syncAppServerThreads();
+    this.pollTimer = setInterval(() => {
+      this.syncLocalSessions();
+      void this.syncAppServerThreads();
+    }, 10000);
+  }
+
+  private async syncAppServerThreads(): Promise<void> {
+    if (this.stopped || this.appServerSyncInFlight) return;
+    this.appServerSyncInFlight = true;
+    try {
+      await this.ensureServer();
+      let cursor: string | null = null;
+      const seenCursors = new Set<string>();
+      const threadsToHydrate: Array<{ id: string; updatedAtIso: string }> = [];
+
+      for (let page = 0; page < 5; page += 1) {
+        if (this.stopped) return;
+        const res = (await this.rpc("thread/list", {
+          limit: 100,
+          sortKey: "recency_at",
+          sortDirection: "desc",
+          archived: false,
+          modelProviders: [],
+          ...(cursor ? { cursor } : {}),
+        })) as {
+          data?: Array<Record<string, unknown>>;
+          nextCursor?: string | null;
+        };
+
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        for (const t of rows) {
+          const threadId = typeof t.id === "string" ? t.id : "";
+          const cwd = typeof t.cwd === "string" ? t.cwd : "";
+          if (!threadId || !cwd || cwd.startsWith("/private/var/")) continue;
+          if (t.ephemeral === true || t.parentThreadId) continue;
+
+          const sessionId = `codex_${threadId}`;
+          this.threadToSession.set(threadId, sessionId);
+          if (this.activeTurnByThread.has(threadId)) continue;
+
+          const createdSec = typeof t.createdAt === "number" ? t.createdAt : Math.floor(Date.now() / 1000);
+          const updatedSec = typeof t.updatedAt === "number" ? t.updatedAt : createdSec;
+          const createdAt = new Date(createdSec * 1000).toISOString();
+          const updatedAt = new Date(updatedSec * 1000).toISOString();
+          const preview = typeof t.preview === "string" ? t.preview.trim() : "";
+          const name = typeof t.name === "string" ? t.name.trim() : "";
+          const title = name || (preview ? preview.split("\n")[0].slice(0, 56) : `Codex ${threadId.slice(0, 8)}`);
+          const gitInfo = (t.gitInfo && typeof t.gitInfo === "object" ? t.gitInfo : undefined) as
+            | { branch?: string | null }
+            | undefined;
+
+          this.callbacks.upsertSession({
+            id: sessionId,
+            externalId: threadId,
+            agent: "codex",
+            title,
+            cwd,
+            branch: typeof gitInfo?.branch === "string" ? gitInfo.branch : undefined,
+            model: typeof t.model === "string" ? t.model : undefined,
+            status: "idle",
+            readOnly: false,
+            lastMessagePreview: preview ? preview.slice(0, 140) : undefined,
+            changedFilesCount: 0,
+            createdAt,
+            updatedAt,
+          });
+
+          const prevUpdated = this.syncedThreadUpdatedAt.get(threadId);
+          if (prevUpdated !== updatedSec && !this.callbacks.hasEvents?.(sessionId)) {
+            this.syncedThreadUpdatedAt.set(threadId, updatedSec);
+            threadsToHydrate.push({ id: threadId, updatedAtIso: updatedAt });
+          }
+        }
+
+        const nextCursor = typeof res?.nextCursor === "string" && res.nextCursor ? res.nextCursor : null;
+        if (!nextCursor || seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      }
+
+      for (const item of threadsToHydrate) {
+        if (this.stopped) return;
+        await this.hydrateThreadTurns(item.id, item.updatedAtIso);
+      }
+    } catch {
+      // app-server may be unavailable in test environments; JSONL fallback remains active
+    } finally {
+      this.appServerSyncInFlight = false;
+    }
+  }
+
+  private async hydrateThreadTurns(threadId: string, fallbackIso: string): Promise<void> {
+    const sessionId = `codex_${threadId}`;
+    if (this.callbacks.hasEvents?.(sessionId)) return;
+
+    try {
+      const res = (await this.rpc("thread/read", {
+        threadId,
+        includeTurns: true,
+      })) as { thread?: { turns?: Array<Record<string, unknown>> } };
+
+      const turns = Array.isArray(res?.thread?.turns) ? res.thread.turns : [];
+      for (const turn of turns) {
+        const turnTs =
+          typeof turn.startedAt === "number"
+            ? new Date(turn.startedAt * 1000).toISOString()
+            : fallbackIso;
+        const items = Array.isArray(turn.items) ? turn.items : [];
+
+        for (const item of items) {
+          if (!item || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          const itemType = String(rec.type || "");
+
+          if (itemType === "userMessage") {
+            const content = Array.isArray(rec.content) ? rec.content : [];
+            const text = content
+              .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
+              .map((c) => (c.type === "text" && typeof c.text === "string" ? c.text : ""))
+              .join("\n")
+              .trim();
+            if (text && !isInjectedCodexPrompt(text)) {
+              this.callbacks.emitEvent(sessionId, "message.user", { text }, turnTs);
+            }
+          } else if (itemType === "agentMessage" || itemType === "plan") {
+            const text = typeof rec.text === "string" ? rec.text.trim() : "";
+            if (text) {
+              this.callbacks.emitEvent(sessionId, "message.done", { text }, turnTs);
+            }
+          } else if (itemType === "reasoning") {
+            const summary = Array.isArray(rec.summary)
+              ? rec.summary.filter((s): s is string => typeof s === "string").join("\n")
+              : "";
+            const content = Array.isArray(rec.content)
+              ? rec.content.filter((s): s is string => typeof s === "string").join("\n")
+              : "";
+            const text = (summary || content).trim();
+            if (text) {
+              this.callbacks.emitEvent(sessionId, "thinking.delta", { text }, turnTs);
+            }
+          } else if (itemType === "commandExecution") {
+            this.callbacks.emitEvent(
+              sessionId,
+              "tool.call",
+              {
+                toolUseId: String(rec.id || randomUUID()),
+                name: "Bash",
+                input: { command: rec.command, cwd: rec.cwd },
+                output: typeof rec.aggregatedOutput === "string" ? rec.aggregatedOutput.slice(0, 4000) : undefined,
+                status: rec.status === "failed" ? "error" : "done",
+              },
+              turnTs
+            );
+          } else if (itemType === "fileChange") {
+            this.callbacks.emitEvent(
+              sessionId,
+              "tool.call",
+              {
+                toolUseId: String(rec.id || randomUUID()),
+                name: "fileChange",
+                input: { changes: rec.changes },
+                status: rec.status === "failed" ? "error" : "done",
+              },
+              turnTs
+            );
+          } else if (itemType === "mcpToolCall") {
+            const server = typeof rec.server === "string" ? rec.server : "mcp";
+            const tool = typeof rec.tool === "string" ? rec.tool : "tool";
+            this.callbacks.emitEvent(
+              sessionId,
+              "tool.call",
+              {
+                toolUseId: String(rec.id || randomUUID()),
+                name: `${server}/${tool}`,
+                input: rec.arguments,
+                output: rec.result ? JSON.stringify(rec.result).slice(0, 4000) : undefined,
+                status: rec.status === "failed" ? "error" : "done",
+              },
+              turnTs
+            );
+          } else if (itemType === "dynamicToolCall") {
+            this.callbacks.emitEvent(
+              sessionId,
+              "tool.call",
+              {
+                toolUseId: String(rec.id || randomUUID()),
+                name: String(rec.tool || "tool"),
+                input: rec.arguments,
+                status: rec.status === "failed" ? "error" : "done",
+              },
+              turnTs
+            );
+          }
+        }
+      }
+    } catch {
+      // ignore read errors for individual threads
+    }
   }
 
   private syncLocalSessions(): void {
@@ -231,7 +447,7 @@ export class CodexAdapter implements AgentAdapter {
     walk(root, 0);
     files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-    for (const file of files.slice(0, 30)) {
+    for (const file of files.slice(0, 100)) {
       if (this.syncedFiles.get(file.path) === file.mtimeMs) continue;
       this.syncedFiles.set(file.path, file.mtimeMs);
       this.importCodexJsonl(file.path, file.mtimeMs);
@@ -284,16 +500,7 @@ export class CodexAdapter implements AgentAdapter {
 
         if (!text) continue;
         if (role === "user") {
-          const isInjected =
-            text.startsWith("<environment_context>") ||
-            text.startsWith("<permissions") ||
-            text.startsWith("<INSTRUCTIONS") ||
-            text.startsWith("<app-context>") ||
-            text.startsWith("<collaboration_mode>") ||
-            text.startsWith("<tools>") ||
-            text.startsWith("<external_") ||
-            text.startsWith("# AGENTS.md instructions");
-          if (!isInjected) {
+          if (!isInjectedCodexPrompt(text)) {
             if (!title) title = text.split("\n")[0].slice(0, 56);
             preview = text.slice(0, 120);
             importedEvents.push({ type: "message.user", payload: { text }, ts });
@@ -484,10 +691,15 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    for (const [, pending] of this.pendingRpc) {
+      pending.reject(new Error("Codex adapter stopped"));
+    }
+    this.pendingRpc.clear();
     if (this.proc) {
       try {
         this.proc.kill("SIGTERM");
@@ -501,19 +713,31 @@ export class CodexAdapter implements AgentAdapter {
 
   private async ensureServer(): Promise<void> {
     if (this.proc && this.proc.exitCode === null && this.initialized) return;
+    if (this.startingServer) return this.startingServer;
 
-    const proc = Bun.spawn([this.config.codexBin, "app-server", "--stdio"], {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    this.proc = proc;
-    void this.pumpStdout(proc);
+    this.startingServer = (async () => {
+      const proc = Bun.spawn([this.config.codexBin, "app-server", "--listen", "stdio://"], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      this.proc = proc;
+      void this.pumpStdout(proc);
 
-    await this.rpc("initialize", {
-      clientInfo: { name: "agentote", title: "Agentote Hub", version: "0.1.0" },
-    });
-    this.initialized = true;
+      await this.rpc("initialize", {
+        clientInfo: { name: "codex-backend", title: "Agentote Hub", version: "0.1.0" },
+        capabilities: { experimentalApi: true },
+      });
+      this.proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "initialized" })}\n`);
+      void this.proc.stdin.flush();
+      this.initialized = true;
+    })();
+
+    try {
+      await this.startingServer;
+    } finally {
+      this.startingServer = null;
+    }
   }
 
   private rpc(method: string, params: Record<string, unknown>): Promise<unknown> {
