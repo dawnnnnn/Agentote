@@ -40,6 +40,8 @@
 	<string>Scan the pairing QR code shown on your Mac mini to connect instantly.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock Agentote to access your remote Mac mini agents.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to the Agentote Hub running on your Mac over the local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictate prompts to your remote coding agents hands-free.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

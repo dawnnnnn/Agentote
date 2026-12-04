@@ -57,6 +57,12 @@ export interface PairInfoResponse {
   pairingUri: string;
 }
 
+export interface TunnelStatusResponse {
+  enabled: boolean;
+  url: string | null;
+  error?: string;
+}
+
 export interface WorkspaceOption {
   name: string;
   path: string;

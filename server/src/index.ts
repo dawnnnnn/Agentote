@@ -8,7 +8,7 @@ import {
   renderQrSvg,
   renderQrTerminal,
 } from "./services/qr";
-import { startCloudflaredTunnel, type TunnelHandle } from "./services/tunnel";
+import { createTunnelController, type TunnelController } from "./services/tunnel";
 
 interface WsClientData {
   subscribedSessions: Set<string>;
@@ -36,7 +36,8 @@ function isAuthorized(req: Request, url: URL, token: string): boolean {
 export function createServer(
   config: HubConfig,
   hub: AgentHub,
-  getPublicUrl?: () => string | undefined
+  getPublicUrl?: () => string | undefined,
+  tunnelCtl?: TunnelController
 ) {
   const sockets = new Set<ServerWebSocket<WsClientData>>();
 
@@ -110,6 +111,26 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
       }
 
       try {
+        // GET/POST /api/tunnel  —— 运行时开关 Cloudflare 公网隧道
+        if (url.pathname === "/api/tunnel") {
+          if (!tunnelCtl) return jsonResponse({ error: "Tunnel unavailable" }, 501);
+          if (req.method === "POST") {
+            const body = (await req.json().catch(() => ({}))) as { enabled?: boolean };
+            if (body.enabled) {
+              const publicUrl = await tunnelCtl.start();
+              if (!publicUrl) {
+                return jsonResponse(
+                  { enabled: false, url: null, error: "未能启动 cloudflared，请确认已安装：brew install cloudflared" },
+                  502
+                );
+              }
+            } else {
+              tunnelCtl.stop();
+            }
+          }
+          return jsonResponse({ enabled: tunnelCtl.isRunning(), url: tunnelCtl.getUrl() });
+        }
+
         // GET /api/config
         if (req.method === "GET" && url.pathname === "/api/config") {
           return jsonResponse({
@@ -288,19 +309,18 @@ if (import.meta.main) {
   const hub = new AgentHub(config);
   await hub.start();
 
-  let tunnel: TunnelHandle | null = null;
-  const server = createServer(config, hub, () => tunnel?.getUrl() ?? undefined);
-  const actualPort = server.port ?? config.port;
+  let actualPort = config.port;
+  const tunnel = createTunnelController(() => actualPort);
+  const server = createServer(config, hub, () => tunnel.getUrl() ?? undefined, tunnel);
+  actualPort = server.port ?? config.port;
 
   if (config.tunnelMode === "cloudflared" && !process.env.AGENTOTE_PUBLIC_URL) {
     console.log("☁️ Starting Cloudflare Quick Tunnel (http2)...");
-    tunnel = startCloudflaredTunnel(actualPort, (url) => {
-      console.log(`☁️ Cloudflare Tunnel ready: ${url}`);
-    });
-    await tunnel.waitForUrl(8000);
+    const publicUrl = await tunnel.start(8000);
+    if (publicUrl) console.log(`☁️ Cloudflare Tunnel ready: ${publicUrl}`);
   }
 
-  const bestUrl = detectBestHubUrl(actualPort, tunnel?.getUrl() ?? undefined);
+  const bestUrl = detectBestHubUrl(actualPort, tunnel.getUrl() ?? undefined);
   const pairingUri = buildPairingUri(bestUrl, config.token);
 
   console.log(`\n🚀 Agentote Hub running at http://${server.hostname}:${server.port}`);
@@ -314,7 +334,7 @@ if (import.meta.main) {
   console.log("");
 
   const shutdown = async () => {
-    tunnel?.stop();
+    tunnel.stop();
     server.stop(true);
     await hub.stop();
     process.exit(0);

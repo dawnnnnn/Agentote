@@ -102,3 +102,34 @@ export function startCloudflaredTunnel(
     },
   };
 }
+
+export interface TunnelController {
+  getUrl: () => string | null;
+  isRunning: () => boolean;
+  start: (timeoutMs?: number) => Promise<string | null>;
+  stop: () => void;
+}
+
+/** 运行时可开关的隧道控制器（供桌面端设置页使用）。 */
+export function createTunnelController(getPort: () => number): TunnelController {
+  let handle: TunnelHandle | null = null;
+  return {
+    getUrl: () => handle?.getUrl() ?? null,
+    isRunning: () => handle !== null,
+    start: async (timeoutMs = 20000) => {
+      if (!handle) {
+        handle = startCloudflaredTunnel(getPort());
+      }
+      const url = await handle.waitForUrl(timeoutMs);
+      if (!url) {
+        handle.stop();
+        handle = null;
+      }
+      return url;
+    },
+    stop: () => {
+      handle?.stop();
+      handle = null;
+    },
+  };
+}

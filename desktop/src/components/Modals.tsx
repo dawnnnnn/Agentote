@@ -12,20 +12,27 @@ import type {
 } from "../types";
 
 export function PairPhoneModal({
+  api,
   pairInfo,
   localInfo,
   isConnected,
+  onPairInfoChange,
   onBootstrap,
   onClose,
 }: {
+  api: HubApi;
   pairInfo: PairInfoResponse | null;
   localInfo: HubLocalInfo | null;
   isConnected: boolean;
+  onPairInfoChange: (next: PairInfoResponse) => void;
   onBootstrap: () => Promise<void>;
   onClose: () => void;
 }) {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
+  const [tunnelEnabled, setTunnelEnabled] = useState(false);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [tunnelError, setTunnelError] = useState<string | null>(null);
 
   const token = pairInfo?.token || localInfo?.token || "";
   const hubUrl = pairInfo?.hubUrl || "http://127.0.0.1:8787";
@@ -36,6 +43,37 @@ export function PairPhoneModal({
   useEffect(() => {
     void QRCode.toDataURL(pairingUri, { width: 240, margin: 2 }).then(setQrDataUrl);
   }, [pairingUri]);
+
+  useEffect(() => {
+    if (!isConnected) return;
+    void api
+      .tunnelStatus()
+      .then((res) => setTunnelEnabled(Boolean(res.enabled)))
+      .catch(() => {});
+  }, [api, isConnected]);
+
+  const toggleTunnel = async () => {
+    setTunnelBusy(true);
+    setTunnelError(null);
+    try {
+      const nextEnabled = !tunnelEnabled;
+      const res = await api.setTunnel(nextEnabled);
+      setTunnelEnabled(Boolean(res.enabled));
+      const nextPair = await api.pairInfo();
+      onPairInfoChange(nextPair);
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : String(err);
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        // use raw message
+      }
+      setTunnelError(msg);
+    } finally {
+      setTunnelBusy(false);
+    }
+  };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -76,7 +114,9 @@ export function PairPhoneModal({
         <div style={{ textAlign: "center", fontSize: 12.5, color: "var(--text-secondary)" }}>
           使用 iPhone / iPad 上的 Agentote 扫码即可自动配对。
           <br />
-          请确保手机与电脑在同一 Wi-Fi 或均已开启 Tailscale。
+          {tunnelEnabled
+            ? "当前已开启 Cloudflare 公网隧道，手机在任意网络下均可扫码连接。"
+            : "请确保手机与电脑在同一 Wi-Fi，或开启下方公网穿透。"}
         </div>
 
         <div
@@ -91,9 +131,27 @@ export function PairPhoneModal({
             gap: 8,
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: "var(--text-secondary)" }}>Hub 地址</span>
-            <span style={{ fontFamily: "monospace" }}>{hubUrl}</span>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <div>
+              <div style={{ fontWeight: 500 }}>公网地址配对 (Cloudflare Tunnel)</div>
+              <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                {tunnelEnabled ? "已开启，无需域名与服务器" : "兼容 Clash/Stash，外网直接扫码连接"}
+              </div>
+            </div>
+            <button
+              className={`btn ${tunnelEnabled ? "" : "primary"}`}
+              disabled={!isConnected || tunnelBusy}
+              onClick={() => void toggleTunnel()}
+            >
+              {tunnelBusy ? "连接中…" : tunnelEnabled ? "关闭公网" : "开启公网"}
+            </button>
+          </div>
+          {tunnelError && (
+            <div style={{ color: "#f87171", fontSize: 11.5, lineHeight: 1.4 }}>{tunnelError}</div>
+          )}
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ color: "var(--text-secondary)", flexShrink: 0 }}>Hub 地址</span>
+            <span style={{ fontFamily: "monospace", wordBreak: "break-all", textAlign: "right" }}>{hubUrl}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={{ color: "var(--text-secondary)" }}>Pairing Token</span>

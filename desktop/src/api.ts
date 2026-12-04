@@ -10,6 +10,7 @@ import type {
   PairInfoResponse,
   QuickExecResult,
   SessionSummary,
+  TunnelStatusResponse,
   WorkspaceDiff,
   WorkspaceOption,
 } from "./types";
@@ -66,6 +67,17 @@ export class HubApi {
 
   pairInfo(): Promise<PairInfoResponse> {
     return this.req("/pair-info");
+  }
+
+  tunnelStatus(): Promise<TunnelStatusResponse> {
+    return this.req("/api/tunnel");
+  }
+
+  setTunnel(enabled: boolean): Promise<TunnelStatusResponse> {
+    return this.req("/api/tunnel", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
   }
 
   sessions(): Promise<{ sessions: SessionSummary[]; pendingApprovals: any[] }> {

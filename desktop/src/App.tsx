@@ -433,9 +433,11 @@ export function App() {
 
       {modal === "pair" && (
         <PairPhoneModal
+          api={api}
           pairInfo={pairInfo}
           localInfo={localInfo}
           isConnected={isConnected}
+          onPairInfoChange={setPairInfo}
           onBootstrap={() => bootstrap()}
           onClose={() => setModal(null)}
         />
