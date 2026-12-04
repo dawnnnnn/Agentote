@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { Subprocess } from "bun";
 import type { HubConfig } from "../config";
 import type {
@@ -185,13 +187,133 @@ export class CodexAdapter implements AgentAdapter {
   private nextRpcId = 1;
   private readonly pendingRpc = new Map<number | string, PendingRpc>();
   private readonly threadToSession = new Map<string, string>();
+  private readonly loadedThreads = new Set<string>();
   private readonly activeTurnByThread = new Map<string, string>();
   private readonly pendingApprovals = new Map<string, { rpcId: string | number; threadId: string }>();
+  private readonly syncedFiles = new Map<string, number>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly config: HubConfig,
     private readonly callbacks: AdapterCallbacks
   ) {}
+
+  async start(): Promise<void> {
+    this.syncLocalSessions();
+    this.pollTimer = setInterval(() => this.syncLocalSessions(), 5000);
+  }
+
+  private syncLocalSessions(): void {
+    const root = this.config.codexSessionsDir;
+    if (!existsSync(root)) return;
+
+    const files: Array<{ path: string; mtimeMs: number }> = [];
+    const walk = (dir: string, depth: number) => {
+      if (depth > 4) return;
+      try {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walk(full, depth + 1);
+          } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+            try {
+              const st = statSync(full);
+              if (st.size > 0) files.push({ path: full, mtimeMs: st.mtimeMs });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    walk(root, 0);
+    files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const file of files.slice(0, 30)) {
+      if (this.syncedFiles.get(file.path) === file.mtimeMs) continue;
+      this.syncedFiles.set(file.path, file.mtimeMs);
+      this.importCodexJsonl(file.path, file.mtimeMs);
+    }
+  }
+
+  private importCodexJsonl(filePath: string, mtimeMs: number): void {
+    let raw: string;
+    try {
+      raw = readFileSync(filePath, "utf8");
+    } catch {
+      return;
+    }
+
+    let threadId = "";
+    let cwd = "";
+    let title = "";
+    let preview = "";
+    let firstTs = new Date(mtimeMs).toISOString();
+    let lastTs = firstTs;
+    const importedEvents: Array<{ type: "message.user" | "message.done"; payload: Record<string, unknown>; ts: string }> = [];
+
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      const ts = typeof obj.timestamp === "string" ? obj.timestamp : lastTs;
+      lastTs = ts;
+      const type = String(obj.type || "");
+      const payload = (obj.payload ?? {}) as Record<string, unknown>;
+
+      if (type === "session_meta") {
+        if (typeof payload.id === "string") threadId = payload.id;
+        if (typeof payload.cwd === "string") cwd = payload.cwd;
+        if (typeof payload.timestamp === "string") firstTs = payload.timestamp;
+      } else if (type === "event_msg") {
+        const evType = String(payload.type || "");
+        const message = typeof payload.message === "string" ? payload.message.trim() : "";
+        if (evType === "user_message" && message) {
+          if (!title) title = message.split("\n")[0].slice(0, 56);
+          preview = message.slice(0, 120);
+          importedEvents.push({ type: "message.user", payload: { text: message }, ts });
+        } else if (evType === "agent_message" && message) {
+          preview = message.slice(0, 140);
+          importedEvents.push({ type: "message.done", payload: { text: message }, ts });
+        }
+      }
+    }
+
+    if (!threadId || !cwd || cwd.startsWith("/private/var/") || importedEvents.length === 0) {
+      return;
+    }
+
+    const sessionId = `codex_${threadId}`;
+    this.threadToSession.set(threadId, sessionId);
+    if (this.activeTurnByThread.has(threadId)) return;
+
+    this.callbacks.upsertSession({
+      id: sessionId,
+      externalId: threadId,
+      agent: "codex",
+      title: title || `Codex ${threadId.slice(0, 8)}`,
+      cwd,
+      status: "idle",
+      readOnly: false,
+      lastMessagePreview: preview,
+      changedFilesCount: 0,
+      createdAt: firstTs,
+      updatedAt: lastTs,
+    });
+
+    if (this.callbacks.hasEvents?.(sessionId)) return;
+    for (const ev of importedEvents) {
+      this.callbacks.emitEvent(sessionId, ev.type, ev.payload, ev.ts);
+    }
+  }
 
   async health(): Promise<AdapterHealth> {
     try {
@@ -229,6 +351,7 @@ export class CodexAdapter implements AgentAdapter {
     const threadId = startRes?.thread?.id || randomUUID();
     const sessionId = `codex_${threadId}`;
     this.threadToSession.set(threadId, sessionId);
+    this.loadedThreads.add(threadId);
 
     const now = new Date().toISOString();
     const branch = await getGitBranch(input.cwd);
@@ -262,6 +385,11 @@ export class CodexAdapter implements AgentAdapter {
   async sendMessage(session: SessionSummary, text: string): Promise<void> {
     await this.ensureServer();
     this.threadToSession.set(session.externalId, session.id);
+
+    if (!this.loadedThreads.has(session.externalId)) {
+      await this.rpc("thread/resume", { threadId: session.externalId });
+      this.loadedThreads.add(session.externalId);
+    }
 
     this.callbacks.emitEvent(session.id, "message.user", { text });
     this.callbacks.updateSession(session.id, {
@@ -327,6 +455,10 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async stop(): Promise<void> {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
     if (this.proc) {
       try {
         this.proc.kill("SIGTERM");

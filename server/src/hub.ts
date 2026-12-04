@@ -83,6 +83,7 @@ export class AgentHub {
           if (session) this.broadcastSession(session);
         }
       },
+      hasEvents: (sessionId) => this.store.getEvents(sessionId, 0, 1).length > 0,
     };
 
     this.registerAdapter(new ClaudeCodeAdapter(config, callbacks));
@@ -231,10 +232,24 @@ export class AgentHub {
   listWorkspaces(): Array<{ name: string; path: string }> {
     const seen = new Set<string>();
     const results: Array<{ name: string; path: string }> = [];
+    const projectMarkers = [
+      ".git",
+      "package.json",
+      "Cargo.toml",
+      "pyproject.toml",
+      "go.mod",
+    ];
+
+    const isProjectDir = (dir: string): boolean => {
+      for (const marker of projectMarkers) {
+        if (existsSync(join(dir, marker))) return true;
+      }
+      return false;
+    };
 
     for (const root of this.config.workspaceRoots) {
       if (!existsSync(root)) continue;
-      if (!seen.has(root)) {
+      if (isProjectDir(root) && !seen.has(root)) {
         seen.add(root);
         results.push({ name: root.split("/").pop() || root, path: root });
       }
@@ -243,7 +258,7 @@ export class AgentHub {
         for (const entry of entries) {
           if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
           const full = join(root, entry.name);
-          if (seen.has(full)) continue;
+          if (seen.has(full) || !isProjectDir(full)) continue;
           seen.add(full);
           results.push({ name: entry.name, path: full });
         }

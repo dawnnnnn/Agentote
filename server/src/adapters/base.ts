@@ -32,6 +32,7 @@ export interface AdapterCallbacks {
   ): void;
   registerApproval(approval: ApprovalRequest): void;
   resolveApproval(approvalId: string, status: "allowed" | "denied"): void;
+  hasEvents?(sessionId: string): boolean;
 }
 
 export interface AgentAdapter {

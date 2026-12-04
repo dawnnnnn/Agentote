@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { Subprocess } from "bun";
 import type { HubConfig } from "../config";
 import type {
@@ -239,11 +241,152 @@ function summarizeToolApproval(toolName: string, input: Record<string, unknown>)
 export class ClaudeCodeAdapter implements AgentAdapter {
   readonly kind = "claude" as const;
   private readonly active = new Map<string, ClaudeProcessState>();
+  private readonly syncedFiles = new Map<string, number>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly config: HubConfig,
     private readonly callbacks: AdapterCallbacks
   ) {}
+
+  async start(): Promise<void> {
+    this.syncLocalSessions();
+    this.pollTimer = setInterval(() => this.syncLocalSessions(), 5000);
+  }
+
+  private syncLocalSessions(): void {
+    const projectsRoot = this.config.claudeProjectsDir;
+    if (!existsSync(projectsRoot)) return;
+
+    const files: Array<{ path: string; mtimeMs: number }> = [];
+    try {
+      for (const projDir of readdirSync(projectsRoot, { withFileTypes: true })) {
+        if (!projDir.isDirectory() || projDir.name.startsWith("-private-var-")) continue;
+        const fullProj = join(projectsRoot, projDir.name);
+        for (const f of readdirSync(fullProj, { withFileTypes: true })) {
+          if (!f.isFile() || !f.name.endsWith(".jsonl")) continue;
+          const fullFile = join(fullProj, f.name);
+          try {
+            const st = statSync(fullFile);
+            if (st.size > 0) files.push({ path: fullFile, mtimeMs: st.mtimeMs });
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      return;
+    }
+
+    files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const file of files.slice(0, 30)) {
+      if (this.syncedFiles.get(file.path) === file.mtimeMs) continue;
+      this.syncedFiles.set(file.path, file.mtimeMs);
+      this.importClaudeJsonl(file.path, file.mtimeMs);
+    }
+  }
+
+  private importClaudeJsonl(filePath: string, mtimeMs: number): void {
+    let raw: string;
+    try {
+      raw = readFileSync(filePath, "utf8");
+    } catch {
+      return;
+    }
+
+    let externalId = "";
+    let cwd = "";
+    let branch: string | undefined;
+    let model: string | undefined;
+    let title = "";
+    let preview = "";
+    let firstTs = new Date(mtimeMs).toISOString();
+    let lastTs = firstTs;
+    const importedEvents: Array<{ type: "message.user" | "message.done"; payload: Record<string, unknown>; ts: string }> = [];
+
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      if (typeof obj.sessionId === "string" && !externalId) externalId = obj.sessionId;
+      if (typeof obj.cwd === "string" && !cwd) cwd = obj.cwd;
+      if (typeof obj.gitBranch === "string" && !branch) branch = obj.gitBranch;
+      if (typeof obj.timestamp === "string") {
+        if (importedEvents.length === 0) firstTs = obj.timestamp;
+        lastTs = obj.timestamp;
+      }
+
+      const msgType = String(obj.type || "");
+      if (msgType === "user" && obj.isSidechain !== true) {
+        const msg = obj.message as Record<string, unknown> | undefined;
+        const content = msg?.content;
+        const text =
+          typeof content === "string"
+            ? content
+            : Array.isArray(content)
+              ? content
+                  .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object" && (b as Record<string, unknown>).type === "text"))
+                  .map((b) => String(b.text || ""))
+                  .join("\n")
+              : "";
+        if (text.trim() && !text.startsWith("<local-command")) {
+          if (!title) title = text.trim().split("\n")[0].slice(0, 56);
+          preview = text.trim().slice(0, 120);
+          importedEvents.push({ type: "message.user", payload: { text: text.trim() }, ts: lastTs });
+        }
+      } else if (msgType === "assistant" && obj.isSidechain !== true) {
+        const msg = obj.message as Record<string, unknown> | undefined;
+        if (typeof msg?.model === "string") model = msg.model;
+        const content = Array.isArray(msg?.content) ? msg.content : [];
+        const text = content
+          .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object" && (b as Record<string, unknown>).type === "text"))
+          .map((b) => String(b.text || ""))
+          .join("\n")
+          .trim();
+        if (text) {
+          preview = text.slice(0, 140);
+          importedEvents.push({ type: "message.done", payload: { text, model }, ts: lastTs });
+        }
+      }
+    }
+
+    if (!externalId || !cwd || cwd.startsWith("/private/var/") || importedEvents.length === 0) {
+      return;
+    }
+
+    const sessionId = `claude_${externalId}`;
+    // Don't overwrite an actively running Agentote-spawned process
+    if (this.active.has(sessionId)) return;
+
+    this.callbacks.upsertSession({
+      id: sessionId,
+      externalId,
+      agent: "claude",
+      title: title || `Claude ${externalId.slice(0, 8)}`,
+      cwd,
+      branch,
+      model,
+      status: "idle",
+      readOnly: false,
+      lastMessagePreview: preview,
+      changedFilesCount: 0,
+      createdAt: firstTs,
+      updatedAt: lastTs,
+    });
+
+    // Only emit events if this session has no events yet (avoid duplicating on poll)
+    if (this.callbacks.hasEvents?.(sessionId)) return;
+    for (const ev of importedEvents) {
+      this.callbacks.emitEvent(sessionId, ev.type, ev.payload, ev.ts);
+    }
+  }
 
   async health(): Promise<AdapterHealth> {
     try {
@@ -402,6 +545,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   async stop(): Promise<void> {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
     for (const [, state] of this.active) {
       try {
         state.proc.kill("SIGTERM");
