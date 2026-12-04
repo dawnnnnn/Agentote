@@ -18,6 +18,7 @@ interface ProjectGroup {
 }
 
 interface SidebarProps {
+  width: number;
   deviceName: string;
   isConnected: boolean;
   username: string;
@@ -32,6 +33,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  width,
   deviceName,
   isConnected,
   username,
@@ -80,8 +82,8 @@ export function Sidebar({
   };
 
   return (
-    <aside className="sidebar">
-      <div className="drag-region" />
+    <aside className="sidebar" style={{ width }}>
+      <div className="drag-region" data-tauri-drag-region />
       <div className="brand-title">Agentote</div>
 
       <div className="sidebar-actions">

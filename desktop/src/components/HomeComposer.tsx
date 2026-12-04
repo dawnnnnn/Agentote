@@ -61,8 +61,12 @@ export function HomeComposer({
   };
 
   return (
-    <div className="home-center">
-      <div className="drag-region" style={{ position: "absolute", top: 0, left: 268, right: 0 }} />
+    <div className="home-center" style={{ position: "relative" }}>
+      <div
+        className="drag-region"
+        data-tauri-drag-region
+        style={{ position: "absolute", top: 0, left: 0, right: 0 }}
+      />
       <h1 className="home-title">Agent 应该从哪里开始？</h1>
 
       <div className="composer-box">

@@ -16,6 +16,7 @@ import type { HubApi } from "../api";
 import type { ApprovalDecision, ApprovalRequest, SessionSummary, TimelineEntry } from "../types";
 import { AgentIcon, agentColor, agentLabel } from "./AgentIcon";
 import { InspectorPane, type InspectorTab } from "./InspectorPane";
+import { SplitResizer } from "./SplitResizer";
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -50,7 +51,19 @@ export function SessionView({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("agentote.inspectorWidth"));
+    return Number.isFinite(saved) && saved >= 300 && saved <= 760 ? saved : 460;
+  });
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const resizeInspector = (dx: number) => {
+    setInspectorWidth((w) => {
+      const next = Math.max(300, Math.min(760, w - dx));
+      localStorage.setItem("agentote.inspectorWidth", String(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -94,7 +107,7 @@ export function SessionView({
       <div className="workbench-body">
         {/* Center Conversation Column */}
         <div className="chat-column">
-          <div className="drag-region" />
+          <div className="drag-region" data-tauri-drag-region />
           <div
             style={{
               display: "flex",
@@ -497,13 +510,17 @@ export function SessionView({
 
         {/* Right Docked Inspector Panel */}
         {showInspector && (
-          <InspectorPane
-            api={api}
-            session={session}
-            activeTab={inspectorTab}
-            onChangeTab={setInspectorTab}
-            onClose={() => setShowInspector(false)}
-          />
+          <>
+            <SplitResizer onDragDelta={resizeInspector} />
+            <InspectorPane
+              width={inspectorWidth}
+              api={api}
+              session={session}
+              activeTab={inspectorTab}
+              onChangeTab={setInspectorTab}
+              onClose={() => setShowInspector(false)}
+            />
+          </>
         )}
       </div>
     </div>

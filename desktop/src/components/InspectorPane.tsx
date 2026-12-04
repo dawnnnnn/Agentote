@@ -12,6 +12,7 @@ import type {
 export type InspectorTab = "diff" | "files" | "terminal" | "artifacts";
 
 interface InspectorPaneProps {
+  width: number;
   api: HubApi;
   session: SessionSummary;
   activeTab: InspectorTab;
@@ -20,6 +21,7 @@ interface InspectorPaneProps {
 }
 
 export function InspectorPane({
+  width,
   api,
   session,
   activeTab,
@@ -27,8 +29,8 @@ export function InspectorPane({
   onClose,
 }: InspectorPaneProps) {
   return (
-    <aside className="inspector-pane">
-      <div className="drag-region" />
+    <aside className="inspector-pane" style={{ width }}>
+      <div className="drag-region" data-tauri-drag-region />
       <div className="inspector-tabs">
         <button
           className={`inspector-tab ${activeTab === "diff" ? "active" : ""}`}

@@ -12,6 +12,7 @@ import {
 } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
 import { Sidebar } from "./components/Sidebar";
+import { SplitResizer } from "./components/SplitResizer";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -40,6 +41,18 @@ export function App() {
   const wsRef = useRef<WebSocket | null>(null);
 
   const [modal, setModal] = useState<null | "pair" | "settings">(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("agentote.sidebarWidth"));
+    return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 268;
+  });
+
+  const resizeSidebar = (dx: number) => {
+    setSidebarWidth((w) => {
+      const next = Math.max(200, Math.min(420, w + dx));
+      localStorage.setItem("agentote.sidebarWidth", String(next));
+      return next;
+    });
+  };
 
   const token = localInfo?.token || pairInfo?.token || "";
   const api = useMemo(() => new HubApi("http://127.0.0.1:8787", token), [token]);
@@ -269,6 +282,7 @@ export function App() {
   return (
     <div className="app-shell">
       <Sidebar
+        width={sidebarWidth}
         deviceName={deviceName}
         isConnected={isConnected}
         username={localInfo?.username || "user"}
@@ -287,6 +301,7 @@ export function App() {
         }}
         onRefresh={() => void connectHub()}
       />
+      <SplitResizer onDragDelta={resizeSidebar} />
 
       <main className="main-canvas">
         {selectedSession ? (
