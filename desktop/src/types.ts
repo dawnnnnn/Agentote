@@ -1,0 +1,142 @@
+export type AgentKind = "claude" | "codex" | "antigravity";
+
+export type SessionStatus =
+  | "idle"
+  | "running"
+  | "waiting_approval"
+  | "completed"
+  | "error";
+
+export type ApprovalDecision = "allow" | "always" | "deny";
+
+export interface SessionSummary {
+  id: string;
+  externalId: string;
+  agent: AgentKind;
+  title: string;
+  cwd: string;
+  branch?: string;
+  model?: string;
+  status: SessionStatus;
+  readOnly: boolean;
+  lastMessagePreview?: string;
+  pendingApprovalCount: number;
+  changedFilesCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  sessionId: string;
+  toolName: string;
+  title: string;
+  summary: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdapterHealth {
+  kind: AgentKind;
+  available: boolean;
+  mode: string;
+  version?: string;
+  detail?: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  serverVersion: string;
+  deviceName?: string;
+  adapters: AdapterHealth[];
+}
+
+export interface PairInfoResponse {
+  hubUrl: string;
+  token: string;
+  pairingUri: string;
+}
+
+export interface WorkspaceOption {
+  name: string;
+  path: string;
+}
+
+export interface HubEvent {
+  seq: number;
+  sessionId: string;
+  type: string;
+  timestamp: string;
+  payload: Record<string, unknown>;
+}
+
+export interface GitFileDiff {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string;
+}
+
+export interface WorkspaceDiff {
+  cwd: string;
+  branch: string;
+  files: GitFileDiff[];
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  sizeBytes: number;
+}
+
+export interface FileBrowserResult {
+  cwd: string;
+  currentPath: string;
+  entries?: FileEntry[];
+  fileContent?: string;
+  truncated?: boolean;
+  isBinary?: boolean;
+}
+
+export interface QuickExecResult {
+  command: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+}
+
+export interface ArtifactItem {
+  name: string;
+  path: string;
+  updatedAt: string;
+  sizeBytes: number;
+  content?: string;
+}
+
+export interface HubLocalInfo {
+  managedRunning: boolean;
+  hubReachable: boolean;
+  token: string | null;
+  serverDir: string;
+  logs: string;
+  username: string;
+  homeDir: string;
+}
+
+export type TimelineEntry =
+  | { id: string; kind: "user"; text: string }
+  | { id: string; kind: "assistant"; text: string; isStreaming: boolean }
+  | { id: string; kind: "thinking"; text: string }
+  | {
+      id: string;
+      kind: "tool";
+      toolUseId: string;
+      name: string;
+      inputSummary: string;
+      output?: string;
+      status: string;
+    }
+  | { id: string; kind: "notice"; text: string; isError: boolean };

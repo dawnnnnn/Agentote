@@ -1,0 +1,491 @@
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
+import type { HubApi } from "../api";
+import type {
+  ArtifactItem,
+  FileBrowserResult,
+  HealthResponse,
+  HubLocalInfo,
+  PairInfoResponse,
+  QuickExecResult,
+  WorkspaceDiff,
+} from "../types";
+
+export function PairPhoneModal({
+  pairInfo,
+  localInfo,
+  isConnected,
+  onBootstrap,
+  onClose,
+}: {
+  pairInfo: PairInfoResponse | null;
+  localInfo: HubLocalInfo | null;
+  isConnected: boolean;
+  onBootstrap: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  const [copied, setCopied] = useState(false);
+
+  const token = pairInfo?.token || localInfo?.token || "";
+  const hubUrl = pairInfo?.hubUrl || "http://127.0.0.1:8787";
+  const pairingUri =
+    pairInfo?.pairingUri ||
+    `agentote://pair?url=${encodeURIComponent(hubUrl)}&token=${encodeURIComponent(token)}`;
+
+  useEffect(() => {
+    void QRCode.toDataURL(pairingUri, { width: 240, margin: 2 }).then(setQrDataUrl);
+  }, [pairingUri]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ alignItems: "center" }}>
+        <div style={{ display: "flex", width: "100%", alignItems: "center" }}>
+          <span style={{ fontWeight: 600, fontSize: 16 }}>手机连接</span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            完成
+          </button>
+        </div>
+
+        {!isConnected && (
+          <div
+            style={{
+              width: "100%",
+              padding: 10,
+              borderRadius: 10,
+              background: "rgba(245,158,35,0.14)",
+              fontSize: 12,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <span>本地 Hub 未连接</span>
+            <button className="btn" onClick={() => void onBootstrap()}>
+              启动 Hub
+            </button>
+          </div>
+        )}
+
+        {qrDataUrl && (
+          <div style={{ background: "#fff", padding: 12, borderRadius: 16 }}>
+            <img src={qrDataUrl} alt="Pair QR" style={{ width: 210, height: 210, display: "block" }} />
+          </div>
+        )}
+
+        <div style={{ textAlign: "center", fontSize: 12.5, color: "var(--text-secondary)" }}>
+          使用 iPhone / iPad 上的 Agentote 扫码即可自动配对。
+          <br />
+          请确保手机与电脑在同一 Wi-Fi 或均已开启 Tailscale。
+        </div>
+
+        <div
+          style={{
+            width: "100%",
+            background: "var(--bg-card)",
+            padding: 12,
+            borderRadius: 10,
+            fontSize: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <span style={{ color: "var(--text-secondary)" }}>Hub 地址</span>
+            <span style={{ fontFamily: "monospace" }}>{hubUrl}</span>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ color: "var(--text-secondary)" }}>Pairing Token</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontFamily: "monospace" }}>
+                {token ? `${token.slice(0, 12)}…` : "未生成"}
+              </span>
+              <button
+                className="btn"
+                disabled={!token}
+                onClick={() => {
+                  void navigator.clipboard.writeText(token);
+                  setCopied(true);
+                }}
+              >
+                {copied ? "已复制" : "复制"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HubSettingsModal({
+  health,
+  localInfo,
+  isConnected,
+  onStart,
+  onStop,
+  onReconnect,
+  onClose,
+}: {
+  health: HealthResponse | null;
+  localInfo: HubLocalInfo | null;
+  isConnected: boolean;
+  onStart: (dir: string) => Promise<void>;
+  onStop: () => Promise<void>;
+  onReconnect: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [dir, setDir] = useState(localInfo?.serverDir || "");
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card wide" style={{ height: "auto" }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <span style={{ fontWeight: 600, fontSize: 16 }}>本地 Hub 服务与状态</span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            完成
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: 12,
+            borderRadius: 10,
+            background: "var(--bg-card)",
+          }}
+        >
+          <span
+            className="status-dot"
+            style={{ background: isConnected ? "var(--success)" : "var(--warning)" }}
+          />
+          <span style={{ fontSize: 13, fontWeight: 500 }}>
+            {isConnected ? "Hub 运行中 (http://127.0.0.1:8787)" : "Hub 未连接"}
+          </span>
+          <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+            {localInfo?.managedRunning ? (
+              <button className="btn btn-danger" onClick={() => void onStop()}>
+                停止
+              </button>
+            ) : (
+              <button className="btn btn-primary" onClick={() => void onStart(dir)}>
+                启动
+              </button>
+            )}
+            <button className="btn" onClick={() => void onReconnect()}>
+              重连
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+            Server 目录
+          </div>
+          <input
+            value={dir}
+            onChange={(e) => setDir(e.target.value)}
+            style={{
+              width: "100%",
+              padding: "8px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+              fontFamily: "monospace",
+              fontSize: 12,
+            }}
+          />
+        </div>
+
+        {health?.adapters && (
+          <div style={{ background: "var(--bg-card)", padding: 12, borderRadius: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>本地 Agent 适配器</div>
+            {health.adapters.map((a) => (
+              <div key={a.kind} style={{ display: "flex", fontSize: 12, gap: 10 }}>
+                <span style={{ fontWeight: 600, width: 90 }}>{a.kind}</span>
+                <span style={{ color: "var(--text-secondary)", flex: 1 }}>{a.mode}</span>
+                <span style={{ fontFamily: "monospace", color: a.available ? "var(--success)" : "var(--text-muted)" }}>
+                  {a.version || (a.available ? "可用" : "未就绪")}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div>
+          <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+            运行日志
+          </div>
+          <pre
+            style={{
+              margin: 0,
+              height: 150,
+              overflow: "auto",
+              padding: 10,
+              borderRadius: 8,
+              background: "#09090b",
+              fontSize: 11,
+              color: "var(--text-secondary)",
+            }}
+          >
+            {localInfo?.logs || "（如果 Hub 由外部终端启动，日志将显示在该终端中）"}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DiffModal({
+  api,
+  sessionId,
+  onClose,
+}: {
+  api: HubApi;
+  sessionId: string;
+  onClose: () => void;
+}) {
+  const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
+  const [selected, setSelected] = useState<string>("");
+
+  useEffect(() => {
+    void api.diff(sessionId).then((r) => {
+      setDiff(r.diff);
+      if (r.diff.files[0]) setSelected(r.diff.files[0].path);
+    });
+  }, [api, sessionId]);
+
+  const current = diff?.files.find((f) => f.path === selected) || diff?.files[0];
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <span style={{ fontWeight: 600 }}>Git Diff · {diff?.branch || ""}</span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            关闭
+          </button>
+        </div>
+        {!diff ? (
+          <div style={{ color: "var(--text-secondary)", fontSize: 13 }}>加载中…</div>
+        ) : diff.files.length === 0 ? (
+          <div style={{ color: "var(--text-secondary)", fontSize: 13 }}>当前工作区无未提交改动</div>
+        ) : (
+          <div style={{ display: "flex", flex: 1, gap: 12, minHeight: 0 }}>
+            <div style={{ width: 220, overflowY: "auto", borderRight: "1px solid var(--border-subtle)", paddingRight: 8 }}>
+              {diff.files.map((f) => (
+                <button
+                  key={f.path}
+                  className={`session-item ${f.path === current?.path ? "active" : ""}`}
+                  style={{ paddingLeft: 10 }}
+                  onClick={() => setSelected(f.path)}
+                >
+                  <span className="truncate" style={{ flex: 1 }}>{f.path}</span>
+                  <span style={{ color: "var(--success)", fontSize: 11 }}>+{f.additions}</span>
+                </button>
+              ))}
+            </div>
+            <pre style={{ flex: 1, margin: 0, overflow: "auto", fontSize: 11.5, lineHeight: 1.5 }}>
+              {current?.patch}
+            </pre>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FilesModal({
+  api,
+  sessionId,
+  onClose,
+}: {
+  api: HubApi;
+  sessionId: string;
+  onClose: () => void;
+}) {
+  const [res, setRes] = useState<FileBrowserResult | null>(null);
+  const load = (p: string) => {
+    void api.files(sessionId, p).then(setRes);
+  };
+  useEffect(() => load(""), [sessionId]);
+
+  const goUp = () => {
+    if (!res?.currentPath) return;
+    const parts = res.currentPath.split("/");
+    parts.pop();
+    load(parts.join("/"));
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {res?.currentPath && (
+            <button className="btn" onClick={goUp}>
+              返回上级
+            </button>
+          )}
+          <span className="truncate" style={{ fontWeight: 600 }}>
+            {res?.currentPath || "工作区文件"}
+          </span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            关闭
+          </button>
+        </div>
+        <div style={{ flex: 1, overflow: "auto" }}>
+          {res?.entries ? (
+            res.entries.map((entry) => (
+              <button
+                key={entry.path}
+                className="session-item"
+                style={{ paddingLeft: 10 }}
+                onClick={() => load(entry.path)}
+              >
+                <span style={{ flex: 1 }} className="truncate">
+                  {entry.isDirectory ? "📁 " : "📄 "}
+                  {entry.name}
+                </span>
+              </button>
+            ))
+          ) : (
+            <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>
+              {res?.isBinary ? "二进制文件" : res?.fileContent || "加载中…"}
+            </pre>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function TerminalModal({
+  api,
+  sessionId,
+  onClose,
+}: {
+  api: HubApi;
+  sessionId: string;
+  onClose: () => void;
+}) {
+  const [cmd, setCmd] = useState("");
+  const [history, setHistory] = useState<QuickExecResult[]>([]);
+  const [running, setRunning] = useState(false);
+
+  const run = async () => {
+    const c = cmd.trim();
+    if (!c || running) return;
+    setCmd("");
+    setRunning(true);
+    try {
+      const r = await api.exec(sessionId, c);
+      setHistory((prev) => [r, ...prev]);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <span style={{ fontWeight: 600 }}>快捷终端</span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            关闭
+          </button>
+        </div>
+        <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
+          {history.map((h, idx) => (
+            <div key={idx} style={{ background: "var(--bg-card)", padding: 10, borderRadius: 8, fontSize: 12 }}>
+              <div style={{ fontFamily: "monospace", fontWeight: 600 }}>$ {h.command}</div>
+              {h.stdout && <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{h.stdout}</pre>}
+              {h.stderr && (
+                <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--danger)" }}>
+                  {h.stderr}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            value={cmd}
+            onChange={(e) => setCmd(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void run()}
+            placeholder="输入命令在工作区执行…"
+            style={{
+              flex: 1,
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+              fontFamily: "monospace",
+            }}
+          />
+          <button className="btn btn-primary" disabled={running} onClick={() => void run()}>
+            运行
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ArtifactsModal({
+  api,
+  sessionId,
+  onClose,
+}: {
+  api: HubApi;
+  sessionId: string;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<ArtifactItem[]>([]);
+  const [selected, setSelected] = useState<ArtifactItem | null>(null);
+
+  useEffect(() => {
+    void api.artifacts(sessionId).then((r) => {
+      setItems(r.artifacts);
+      setSelected(r.artifacts[0] || null);
+    });
+  }, [api, sessionId]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <span style={{ fontWeight: 600 }}>Antigravity Artifacts</span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            关闭
+          </button>
+        </div>
+        {items.length === 0 ? (
+          <div style={{ color: "var(--text-secondary)", fontSize: 13 }}>暂无产物</div>
+        ) : (
+          <div style={{ display: "flex", flex: 1, gap: 12, minHeight: 0 }}>
+            <div style={{ width: 200, overflowY: "auto", borderRight: "1px solid var(--border-subtle)" }}>
+              {items.map((a) => (
+                <button
+                  key={a.path}
+                  className={`session-item ${a.path === selected?.path ? "active" : ""}`}
+                  style={{ paddingLeft: 10 }}
+                  onClick={() => setSelected(a)}
+                >
+                  <span className="truncate">{a.name}</span>
+                </button>
+              ))}
+            </div>
+            <pre style={{ flex: 1, margin: 0, overflow: "auto", fontSize: 12.5, whiteSpace: "pre-wrap" }}>
+              {selected?.content || ""}
+            </pre>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

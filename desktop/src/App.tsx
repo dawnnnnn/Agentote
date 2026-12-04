@@ -1,0 +1,372 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  getHubLocalInfo,
+  HubApi,
+  startLocalHub,
+  stopLocalHub,
+} from "./api";
+import { HomeComposer } from "./components/HomeComposer";
+import {
+  ArtifactsModal,
+  DiffModal,
+  FilesModal,
+  HubSettingsModal,
+  PairPhoneModal,
+  TerminalModal,
+} from "./components/Modals";
+import { SessionView } from "./components/SessionView";
+import { Sidebar } from "./components/Sidebar";
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  HealthResponse,
+  HubEvent,
+  HubLocalInfo,
+  PairInfoResponse,
+  SessionSummary,
+  TimelineEntry,
+  WorkspaceOption,
+} from "./types";
+
+export function App() {
+  const [localInfo, setLocalInfo] = useState<HubLocalInfo | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [pairInfo, setPairInfo] = useState<PairInfoResponse | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [cwd, setCwd] = useState("");
+  const [timelines, setTimelines] = useState<Record<string, TimelineEntry[]>>({});
+  const [approvals, setApprovals] = useState<Record<string, ApprovalRequest[]>>({});
+  const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
+  const lastSeqRef = useRef<Record<string, number>>({});
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const [modal, setModal] = useState<
+    null | "pair" | "settings" | "diff" | "files" | "terminal" | "artifacts"
+  >(null);
+
+  const token = localInfo?.token || pairInfo?.token || "";
+  const api = useMemo(() => new HubApi("http://127.0.0.1:8787", token), [token]);
+
+  const applyEvent = useCallback((ev: HubEvent) => {
+    const sid = ev.sessionId;
+    if (ev.seq <= (lastSeqRef.current[sid] || 0)) return;
+    lastSeqRef.current[sid] = ev.seq;
+
+    if (ev.type === "prompt.suggestions") {
+      const list = Array.isArray(ev.payload.suggestions)
+        ? ev.payload.suggestions.map(String)
+        : [];
+      setSuggestions((p) => ({ ...p, [sid]: list }));
+      return;
+    }
+
+    if (ev.type === "approval.request" && ev.payload.approval) {
+      const apr = ev.payload.approval as ApprovalRequest;
+      setApprovals((p) => {
+        const cur = p[sid] || [];
+        if (cur.some((a) => a.id === apr.id)) return p;
+        return { ...p, [sid]: [...cur, apr] };
+      });
+      return;
+    }
+
+    if (ev.type === "approval.resolved" && typeof ev.payload.approvalId === "string") {
+      const aid = ev.payload.approvalId;
+      setApprovals((p) => ({
+        ...p,
+        [sid]: (p[sid] || []).filter((a) => a.id !== aid),
+      }));
+      return;
+    }
+
+    setTimelines((prev) => {
+      const items = [...(prev[sid] || [])];
+
+      if (ev.type === "message.user" && typeof ev.payload.text === "string") {
+        items.push({ id: `ev_${ev.seq}`, kind: "user", text: ev.payload.text });
+      } else if (ev.type === "message.delta" && typeof ev.payload.text === "string") {
+        const last = items[items.length - 1];
+        if (last && last.kind === "assistant" && last.isStreaming) {
+          items[items.length - 1] = {
+            ...last,
+            text: last.text + ev.payload.text,
+          };
+        } else {
+          items.push({
+            id: `ev_${ev.seq}`,
+            kind: "assistant",
+            text: ev.payload.text,
+            isStreaming: true,
+          });
+        }
+      } else if (ev.type === "message.done" && typeof ev.payload.text === "string") {
+        const last = items[items.length - 1];
+        if (last && last.kind === "assistant" && last.isStreaming) {
+          items[items.length - 1] = {
+            ...last,
+            text: ev.payload.text,
+            isStreaming: false,
+          };
+        } else {
+          items.push({
+            id: `ev_${ev.seq}`,
+            kind: "assistant",
+            text: ev.payload.text,
+            isStreaming: false,
+          });
+        }
+      } else if (ev.type === "thinking.delta" && typeof ev.payload.text === "string") {
+        const complete = Boolean(ev.payload.complete);
+        const last = items[items.length - 1];
+        if (!complete && last && last.kind === "thinking") {
+          items[items.length - 1] = { ...last, text: last.text + ev.payload.text };
+        } else {
+          items.push({ id: `ev_${ev.seq}`, kind: "thinking", text: ev.payload.text });
+        }
+      } else if (ev.type === "tool.call") {
+        const toolUseId = String(ev.payload.toolUseId || `tool_${ev.seq}`);
+        const name = String(ev.payload.name || "Tool");
+        const status = String(ev.payload.status || "running");
+        const output = typeof ev.payload.output === "string" ? ev.payload.output : undefined;
+        const inputObj = ev.payload.input;
+        const inputSummary =
+          typeof inputObj === "string"
+            ? inputObj
+            : inputObj
+              ? JSON.stringify(inputObj, null, 2)
+              : "";
+
+        const idx = items.findIndex((i) => i.kind === "tool" && i.toolUseId === toolUseId);
+        if (idx >= 0 && items[idx].kind === "tool") {
+          const existing = items[idx];
+          items[idx] = {
+            ...existing,
+            name: name === "Tool" ? existing.name : name,
+            inputSummary: inputSummary || existing.inputSummary,
+            output: output ?? existing.output,
+            status,
+          };
+        } else {
+          items.push({
+            id: `tool_${toolUseId}`,
+            kind: "tool",
+            toolUseId,
+            name,
+            inputSummary,
+            output,
+            status,
+          });
+        }
+      } else if (ev.type === "error" && typeof ev.payload.message === "string") {
+        items.push({
+          id: `ev_${ev.seq}`,
+          kind: "notice",
+          text: ev.payload.message,
+          isError: true,
+        });
+      }
+
+      return { ...prev, [sid]: items };
+    });
+  }, []);
+
+  const connectHub = useCallback(async (overrideToken?: string) => {
+    const info = await getHubLocalInfo();
+    setLocalInfo(info);
+    const tok = overrideToken || info.token || "";
+    if (!tok) {
+      setIsConnected(false);
+      return;
+    }
+
+    const client = new HubApi("http://127.0.0.1:8787", tok);
+    try {
+      const [h, p, sRes, wRes] = await Promise.all([
+        client.health(),
+        client.pairInfo().catch(() => null),
+        client.sessions(),
+        client.workspaces().catch(() => ({ workspaces: [] })),
+      ]);
+      setHealth(h);
+      if (p) setPairInfo(p);
+      setSessions(sRes.sessions);
+      const groupedApr: Record<string, ApprovalRequest[]> = {};
+      for (const a of sRes.pendingApprovals) {
+        groupedApr[a.sessionId] = [...(groupedApr[a.sessionId] || []), a];
+      }
+      setApprovals(groupedApr);
+      setWorkspaces(wRes.workspaces);
+      setCwd((prev) => prev || wRes.workspaces[0]?.path || info.homeDir);
+      setIsConnected(true);
+
+      wsRef.current?.close();
+      const ws = new WebSocket(`ws://127.0.0.1:8787/ws?token=${encodeURIComponent(tok)}`);
+      wsRef.current = ws;
+      ws.onmessage = (msg) => {
+        try {
+          const frame = JSON.parse(String(msg.data)) as {
+            type: string;
+            session?: SessionSummary;
+            event?: HubEvent;
+          };
+          if (frame.type === "session.updated" && frame.session) {
+            const updated = frame.session;
+            setSessions((prev) => {
+              const next = prev.filter((s) => s.id !== updated.id);
+              next.unshift(updated);
+              return next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            });
+          } else if (frame.type === "event" && frame.event) {
+            applyEvent(frame.event);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      ws.onclose = () => {
+        setIsConnected(false);
+      };
+    } catch {
+      setIsConnected(false);
+    }
+  }, [applyEvent]);
+
+  const bootstrap = useCallback(async (customDir?: string) => {
+    const info = await startLocalHub(customDir);
+    setLocalInfo(info);
+    for (let i = 0; i < 12; i++) {
+      const latest = await getHubLocalInfo();
+      setLocalInfo(latest);
+      if (latest.hubReachable && latest.token) {
+        await connectHub(latest.token);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }, [connectHub]);
+
+  useEffect(() => {
+    void bootstrap();
+    return () => {
+      wsRef.current?.close();
+    };
+  }, [bootstrap]);
+
+  const openSession = async (sessionId: string) => {
+    setSelectedSessionId(sessionId);
+    const afterSeq = lastSeqRef.current[sessionId] || 0;
+    const { events } = await api.events(sessionId, afterSeq);
+    for (const ev of events) applyEvent(ev);
+    wsRef.current?.send(
+      JSON.stringify({
+        type: "subscribe",
+        sessionId,
+        afterSeq: lastSeqRef.current[sessionId] || 0,
+      })
+    );
+  };
+
+  const selectedSession = sessions.find((s) => s.id === selectedSessionId) || null;
+  const deviceName = health?.deviceName || "Mac";
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        deviceName={deviceName}
+        isConnected={isConnected}
+        username={localInfo?.username || "user"}
+        sessions={sessions}
+        workspaces={workspaces}
+        selectedSessionId={selectedSessionId}
+        onSelectSession={(sid) => void openSession(sid)}
+        onNewSession={(projectCwd) => {
+          if (projectCwd) setCwd(projectCwd);
+          setSelectedSessionId(null);
+        }}
+        onOpenPairPhone={() => setModal("pair")}
+        onOpenSettings={() => {
+          void getHubLocalInfo().then(setLocalInfo);
+          setModal("settings");
+        }}
+        onRefresh={() => void connectHub()}
+      />
+
+      <main className="main-canvas">
+        {selectedSession ? (
+          <SessionView
+            session={selectedSession}
+            entries={timelines[selectedSession.id] || []}
+            approvals={approvals[selectedSession.id] || []}
+            suggestions={suggestions[selectedSession.id] || []}
+            onSendMessage={(text) => {
+              setSuggestions((p) => ({ ...p, [selectedSession.id]: [] }));
+              return api.sendMessage(selectedSession.id, text);
+            }}
+            onRespondApproval={(aid, decision: ApprovalDecision) =>
+              api.respondApproval(selectedSession.id, aid, decision)
+            }
+            onCancel={() => api.cancelSession(selectedSession.id)}
+            onOpenDiff={() => setModal("diff")}
+            onOpenFiles={() => setModal("files")}
+            onOpenTerminal={() => setModal("terminal")}
+            onOpenArtifacts={() => setModal("artifacts")}
+          />
+        ) : (
+          <HomeComposer
+            deviceName={deviceName}
+            cwd={cwd}
+            workspaces={workspaces}
+            onChangeCwd={setCwd}
+            onCreateSession={async (opts) => {
+              const { session } = await api.createSession(opts);
+              setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
+              await openSession(session.id);
+            }}
+          />
+        )}
+      </main>
+
+      {modal === "pair" && (
+        <PairPhoneModal
+          pairInfo={pairInfo}
+          localInfo={localInfo}
+          isConnected={isConnected}
+          onBootstrap={() => bootstrap()}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === "settings" && (
+        <HubSettingsModal
+          health={health}
+          localInfo={localInfo}
+          isConnected={isConnected}
+          onStart={(dir) => bootstrap(dir)}
+          onStop={async () => {
+            const info = await stopLocalHub();
+            setLocalInfo(info);
+            setIsConnected(false);
+          }}
+          onReconnect={() => connectHub()}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === "diff" && selectedSession && (
+        <DiffModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
+      )}
+      {modal === "files" && selectedSession && (
+        <FilesModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
+      )}
+      {modal === "terminal" && selectedSession && (
+        <TerminalModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
+      )}
+      {modal === "artifacts" && selectedSession && (
+        <ArtifactsModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
+      )}
+    </div>
+  );
+}

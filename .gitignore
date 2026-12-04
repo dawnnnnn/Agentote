@@ -1,7 +1,8 @@
 .DS_Store
 node_modules/
 ios/.build/
-mac/.build/
+desktop/dist/
+desktop/src-tauri/target/
 xcuserdata/
 *.xcuserstate
 *.sqlite

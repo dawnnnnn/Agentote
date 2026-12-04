@@ -1,0 +1,143 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import type {
+  ApprovalDecision,
+  ArtifactItem,
+  FileBrowserResult,
+  HealthResponse,
+  HubEvent,
+  HubLocalInfo,
+  PairInfoResponse,
+  QuickExecResult,
+  SessionSummary,
+  WorkspaceDiff,
+  WorkspaceOption,
+} from "./types";
+
+export async function getHubLocalInfo(): Promise<HubLocalInfo> {
+  return invoke<HubLocalInfo>("get_hub_local_info");
+}
+
+export async function startLocalHub(customServerDir?: string): Promise<HubLocalInfo> {
+  return invoke<HubLocalInfo>("start_local_hub", {
+    customServerDir: customServerDir || null,
+  });
+}
+
+export async function stopLocalHub(): Promise<HubLocalInfo> {
+  return invoke<HubLocalInfo>("stop_local_hub");
+}
+
+export async function pickWorkspaceDirectory(defaultPath?: string): Promise<string | null> {
+  const res = await openDialog({
+    directory: true,
+    multiple: false,
+    defaultPath,
+    title: "选择项目目录",
+  });
+  return typeof res === "string" ? res : null;
+}
+
+export class HubApi {
+  constructor(
+    public baseUrl: string,
+    public token: string
+  ) {}
+
+  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": "application/json",
+        ...(init?.headers || {}),
+      },
+    });
+    if (!res.ok) {
+      const msg = await res.text();
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<T>;
+  }
+
+  health(): Promise<HealthResponse> {
+    return this.req("/health");
+  }
+
+  pairInfo(): Promise<PairInfoResponse> {
+    return this.req("/pair-info");
+  }
+
+  sessions(): Promise<{ sessions: SessionSummary[]; pendingApprovals: any[] }> {
+    return this.req("/api/sessions");
+  }
+
+  workspaces(): Promise<{ workspaces: WorkspaceOption[] }> {
+    return this.req("/api/workspaces");
+  }
+
+  events(sessionId: string, afterSeq = 0): Promise<{ events: HubEvent[] }> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/events?afterSeq=${afterSeq}`);
+  }
+
+  createSession(body: {
+    agent: string;
+    cwd: string;
+    prompt?: string;
+    model?: string;
+    permissionMode?: string;
+  }): Promise<{ session: SessionSummary }> {
+    return this.req("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  sendMessage(sessionId: string, text: string): Promise<void> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  respondApproval(
+    sessionId: string,
+    approvalId: string,
+    decision: ApprovalDecision
+  ): Promise<void> {
+    return this.req(
+      `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      }
+    );
+  }
+
+  cancelSession(sessionId: string): Promise<void> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+      method: "POST",
+    });
+  }
+
+  diff(sessionId: string): Promise<{ diff: WorkspaceDiff }> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/diff`);
+  }
+
+  files(sessionId: string, path = ""): Promise<FileBrowserResult> {
+    return this.req(
+      `/api/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}`
+    );
+  }
+
+  exec(sessionId: string, command: string): Promise<QuickExecResult> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/exec`, {
+      method: "POST",
+      body: JSON.stringify({ command }),
+    });
+  }
+
+  artifacts(sessionId: string): Promise<{ artifacts: ArtifactItem[] }> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/artifacts`);
+  }
+}

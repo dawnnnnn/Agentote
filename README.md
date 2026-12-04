@@ -8,6 +8,10 @@
   - `ClaudeCodeAdapter`：基于 `claude 2.1.x` 双向 `stream-json` 与 `--permission-prompts host` 宿主审批协议
   - `AntigravityAdapter`：实时监听 `~/.gemini/antigravity/brain/<id>/transcript.jsonl` + Artifact 预览 + `ConversationService` 联动
   - `Git Diff` 服务 + 可选 Bark 推送通知 + `launchd` 开机自启脚本
+- `desktop/` — 跨平台桌面端（**Tauri v2 + React + Rust**，一套代码同时支持 **macOS** 与 **Windows**）
+  - 自动拉起并守护本地 Hub 进程，无需命令行启动
+  - 左侧边栏（设备在线状态、按项目分组的 Session 与 Agent 图标、内置**手机连接**扫码弹窗）
+  - 右侧居中任务派发主页（Agent / 权限 / 模型 / 项目目录选择器）+ 完整会话管理
 - `ios/` — 通用 iPhone & iPad 原生 SwiftUI 工程（`Agentote.xcodeproj`）
   - Mission Control 指挥中心首页（Needs Attention / Running / Recent）
   - 线性时间线聊天 + 折叠 Thinking / Tool Call 卡片 + 快捷回复建议胶囊
