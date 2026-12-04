@@ -10,6 +10,7 @@ struct SessionDetailView: View {
     @State private var showArtifacts = false
     @State private var showFiles = false
     @State private var showTerminal = false
+    @State private var isTakingOver = false
     @State private var dictation = SpeechDictation()
 
     private var entries: [TimelineEntry] {
@@ -108,7 +109,7 @@ struct SessionDetailView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "eye.fill")
                         .foregroundStyle(DeckTheme.antigravityColor)
-                    Text("Live desktop mirror · Watching Mac mini transcript")
+                    Text("Live desktop mirror")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -116,6 +117,29 @@ struct SessionDetailView: View {
                         .font(.caption.weight(.semibold))
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+
+                    Menu {
+                        Button {
+                            Task { await takeOver(with: .claude) }
+                        } label: {
+                            Label("Take Over with Claude", systemImage: "sparkles")
+                        }
+                        Button {
+                            Task { await takeOver(with: .codex) }
+                        } label: {
+                            Label("Take Over with Codex", systemImage: "terminal.fill")
+                        }
+                    } label: {
+                        if isTakingOver {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Take Over")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isTakingOver)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -226,6 +250,44 @@ struct SessionDetailView: View {
         .task(id: session.id) {
             await store.openSession(session.id)
         }
+    }
+
+    private func takeOver(with targetAgent: AgentKind) async {
+        guard !isTakingOver else { return }
+        isTakingOver = true
+        defer { isTakingOver = false }
+
+        let turns = entries.compactMap { entry -> String? in
+            switch entry.kind {
+            case .userMessage(let text):
+                return "User: \(text.prefix(700))"
+            case .assistantMessage(let text, _):
+                return "Assistant: \(text.prefix(700))"
+            default:
+                return nil
+            }
+        }
+        .suffix(6)
+        .joined(separator: "\n\n")
+
+        let prompt = """
+        You are taking over the \(session.agent.displayName) session "\(session.title)" in \(session.cwd).
+
+        Recent conversation context:
+        \(turns)
+
+        Please briefly confirm you have the context and wait for my next instruction.
+        """
+
+        _ = try? await store.createSession(
+            agent: targetAgent,
+            cwd: session.cwd,
+            title: "Takeover: \(session.title)",
+            model: nil,
+            prompt: prompt,
+            worktree: false,
+            permissionMode: "default"
+        )
     }
 }
 

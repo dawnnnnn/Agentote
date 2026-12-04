@@ -363,6 +363,15 @@ export function App() {
               api.respondApproval(selectedSession.id, aid, decision)
             }
             onCancel={() => api.cancelSession(selectedSession.id)}
+            onTakeOver={async (targetAgent, contextPrompt) => {
+              const { session: created } = await api.createSession({
+                agent: targetAgent,
+                cwd: selectedSession.cwd,
+                prompt: contextPrompt,
+              });
+              setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+              await openSession(created.id);
+            }}
           />
         ) : (
           <HomeComposer

@@ -13,7 +13,13 @@ import {
   Wrench,
 } from "lucide-react";
 import type { HubApi } from "../api";
-import type { ApprovalDecision, ApprovalRequest, SessionSummary, TimelineEntry } from "../types";
+import type {
+  AgentKind,
+  ApprovalDecision,
+  ApprovalRequest,
+  SessionSummary,
+  TimelineEntry,
+} from "../types";
 import { AgentIcon, agentColor, agentLabel } from "./AgentIcon";
 import { InspectorPane, type InspectorTab } from "./InspectorPane";
 import { SplitResizer } from "./SplitResizer";
@@ -30,6 +36,7 @@ interface SessionViewProps {
   onSendMessage: (text: string) => Promise<void>;
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   onCancel: () => Promise<void>;
+  onTakeOver: (targetAgent: AgentKind, contextPrompt: string) => Promise<void>;
 }
 
 type RenderBlock =
@@ -46,11 +53,14 @@ export function SessionView({
   onSendMessage,
   onRespondApproval,
   onCancel,
+  onTakeOver,
 }: SessionViewProps) {
   const [draft, setDraft] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
+  const [takeOverAgent, setTakeOverAgent] = useState<AgentKind>("claude");
+  const [takingOver, setTakingOver] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.inspectorWidth"));
     return Number.isFinite(saved) && saved >= 300 && saved <= 760 ? saved : 460;
@@ -98,6 +108,33 @@ export function SessionView({
     if (!text) return;
     setDraft("");
     await onSendMessage(text);
+  };
+
+  const handleTakeOver = async () => {
+    if (takingOver) return;
+    setTakingOver(true);
+    try {
+      const recentTurns = entries
+        .filter((e): e is Extract<TimelineEntry, { kind: "user" | "assistant" }> =>
+          e.kind === "user" || e.kind === "assistant"
+        )
+        .slice(-6)
+        .map((e) => `${e.kind === "user" ? "User" : "Assistant"}: ${e.text.slice(0, 700)}`)
+        .join("\n\n");
+
+      const prompt = [
+        `你正在接管来自 ${agentLabel(session.agent)} 的会话「${session.title}」。`,
+        `工作区目录：${session.cwd}`,
+        recentTurns ? `\n以下是最近对话上下文：\n${recentTurns}` : "",
+        `\n请先用一两句话确认已理解当前进度，并等待我的下一步指令。`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      await onTakeOver(takeOverAgent, prompt);
+    } finally {
+      setTakingOver(false);
+    }
   };
 
   const firstApproval = approvals[0];
@@ -457,17 +494,35 @@ export function SessionView({
                   }}
                 >
                   <Eye size={14} color="var(--agy)" />
-                  <span>Antigravity 桌面端实时镜像 · 右侧可随时查看产物与文件变更</span>
-                  <button
-                    className="btn"
-                    style={{ marginLeft: "auto" }}
-                    onClick={() => {
-                      setShowInspector(true);
-                      setInspectorTab("artifacts");
-                    }}
-                  >
-                    查看产物
-                  </button>
+                  <span className="truncate">
+                    Antigravity 只读镜像 · 可一键接管为可交互会话
+                  </span>
+                  <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        setShowInspector(true);
+                        setInspectorTab("artifacts");
+                      }}
+                    >
+                      查看产物
+                    </button>
+                    <select
+                      className="inline-select"
+                      value={takeOverAgent}
+                      onChange={(e) => setTakeOverAgent(e.target.value as AgentKind)}
+                    >
+                      <option value="claude">Claude</option>
+                      <option value="codex">Codex</option>
+                    </select>
+                    <button
+                      className="btn btn-primary"
+                      disabled={takingOver}
+                      onClick={() => void handleTakeOver()}
+                    >
+                      {takingOver ? "接管中…" : "接管对话"}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="composer-box" style={{ padding: "10px 14px" }}>
