@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Laptop, Palette, RefreshCw, Sparkles } from "lucide-react";
+import type { HubApi } from "../api";
 import type {
   AppearanceSettings,
   ColorMode,
@@ -13,6 +14,7 @@ import type {
 type SettingsTab = "devices" | "appearance" | "updates";
 
 interface SettingsModalProps {
+  api: HubApi;
   health: HealthResponse | null;
   pairInfo: PairInfoResponse | null;
   localInfo: HubLocalInfo | null;
@@ -26,6 +28,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
+  api,
   health,
   pairInfo,
   localInfo,
@@ -40,8 +43,17 @@ export function SettingsModal({
   const [tab, setTab] = useState<SettingsTab>("devices");
   const [dir, setDir] = useState(localInfo?.serverDir || "");
   const [copiedToken, setCopiedToken] = useState(false);
+  const [geminiKey, setGeminiKey] = useState("");
+  const [hasGeminiKey, setHasGeminiKey] = useState(false);
+  const [savedKeyMsg, setSavedKeyMsg] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isConnected) {
+      void api.getConfig().then((c) => setHasGeminiKey(c.hasGeminiApiKey)).catch(() => {});
+    }
+  }, [api, isConnected]);
 
   const token = pairInfo?.token || localInfo?.token || "";
   const hubUrl = pairInfo?.hubUrl || "http://127.0.0.1:8787";
@@ -206,6 +218,47 @@ export function SettingsModal({
                   >
                     {copiedToken ? "已复制" : "复制 Token"}
                   </button>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+                    Gemini API Key（用于交互式 Antigravity Python SDK）
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      type="password"
+                      placeholder={hasGeminiKey ? "已配置（输入新 Key 可覆盖）" : "粘贴 AIza... Key"}
+                      value={geminiKey}
+                      onChange={(e) => setGeminiKey(e.target.value)}
+                      style={{
+                        flex: 1,
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        border: "1px solid var(--border-strong)",
+                        background: "var(--bg-card)",
+                        color: "var(--text-primary)",
+                        fontFamily: "monospace",
+                        fontSize: 12,
+                      }}
+                    />
+                    <button
+                      className="btn btn-primary"
+                      disabled={!geminiKey.trim() || !isConnected}
+                      onClick={async () => {
+                        const res = await api.saveConfig({ geminiApiKey: geminiKey.trim() });
+                        setHasGeminiKey(res.hasGeminiApiKey);
+                        setGeminiKey("");
+                        setSavedKeyMsg("已保存到 ~/.agentote/config.json");
+                      }}
+                    >
+                      保存
+                    </button>
+                  </div>
+                  {savedKeyMsg && (
+                    <div style={{ fontSize: 11.5, color: "var(--success)", marginTop: 4 }}>
+                      {savedKeyMsg}
+                    </div>
+                  )}
                 </div>
 
                 <div>

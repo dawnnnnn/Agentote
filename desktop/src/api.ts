@@ -140,4 +140,18 @@ export class HubApi {
   artifacts(sessionId: string): Promise<{ artifacts: ArtifactItem[] }> {
     return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/artifacts`);
   }
+
+  getConfig(): Promise<{ hasGeminiApiKey: boolean; hasBarkUrl: boolean }> {
+    return this.req("/api/config");
+  }
+
+  saveConfig(body: {
+    geminiApiKey?: string;
+    barkUrl?: string;
+  }): Promise<{ ok: boolean; hasGeminiApiKey: boolean }> {
+    return this.req("/api/config", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
 }

@@ -344,6 +344,10 @@ export class AntigravityAdapter implements AgentAdapter {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
+      env: {
+        ...process.env,
+        ...(this.config.geminiApiKey ? { GEMINI_API_KEY: this.config.geminiApiKey } : {}),
+      },
     });
 
     const state: SdkWorkerState = { proc, cwd: session.cwd };

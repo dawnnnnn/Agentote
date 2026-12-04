@@ -400,6 +400,7 @@ export function App() {
 
       {modal === "settings" && (
         <SettingsModal
+          api={api}
           health={health}
           pairInfo={pairInfo}
           localInfo={localInfo}

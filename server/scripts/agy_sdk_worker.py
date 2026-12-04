@@ -89,41 +89,45 @@ async def main() -> None:
 
     active_task: asyncio.Task[None] | None = None
 
-    async with Agent(config) as agent:
-        emit("ready")
-        while True:
-            raw = await queue.get()
-            if raw is None:
-                break
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                cmd = json.loads(line)
-            except Exception:
-                continue
-
-            cmd_type = cmd.get("type")
-            if cmd_type == "chat":
-                text = str(cmd.get("text") or "").strip()
-                if not text:
+    try:
+        async with Agent(config) as agent:
+            emit("ready")
+            while True:
+                raw = await queue.get()
+                if raw is None:
+                    break
+                line = raw.strip()
+                if not line:
                     continue
-                if active_task and not active_task.done():
-                    active_task.cancel()
+                try:
+                    cmd = json.loads(line)
+                except Exception:
+                    continue
 
-                async def _run(prompt_text: str = text) -> None:
-                    try:
-                        await run_chat_turn(agent, prompt_text)
-                    except asyncio.CancelledError:
-                        emit("result", isError=False, cancelled=True)
-                    except Exception as exc:
-                        emit("error", message=str(exc))
-                        emit("result", isError=True)
+                cmd_type = cmd.get("type")
+                if cmd_type == "chat":
+                    text = str(cmd.get("text") or "").strip()
+                    if not text:
+                        continue
+                    if active_task and not active_task.done():
+                        active_task.cancel()
 
-                active_task = asyncio.create_task(_run())
-            elif cmd_type == "cancel":
-                if active_task and not active_task.done():
-                    active_task.cancel()
+                    async def _run(prompt_text: str = text) -> None:
+                        try:
+                            await run_chat_turn(agent, prompt_text)
+                        except asyncio.CancelledError:
+                            emit("result", isError=False, cancelled=True)
+                        except Exception as exc:
+                            emit("error", message=str(exc))
+                            emit("result", isError=True)
+
+                    active_task = asyncio.create_task(_run())
+                elif cmd_type == "cancel":
+                    if active_task and not active_task.done():
+                        active_task.cancel()
+    except Exception as exc:
+        emit("error", message=str(exc))
+        emit("result", isError=True)
 
 
 if __name__ == "__main__":

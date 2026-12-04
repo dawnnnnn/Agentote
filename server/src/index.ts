@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from "bun";
-import { loadConfig, type HubConfig } from "./config";
+import { loadConfig, savePersistedConfigPatch, type HubConfig } from "./config";
 import { AgentHub } from "./hub";
 import type { ApprovalDecision, CreateSessionInput } from "./protocol/types";
 import {
@@ -105,6 +105,33 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
       }
 
       try {
+        // GET /api/config
+        if (req.method === "GET" && url.pathname === "/api/config") {
+          return jsonResponse({
+            hasGeminiApiKey: Boolean(config.geminiApiKey),
+            hasBarkUrl: Boolean(config.barkUrl),
+          });
+        }
+
+        // POST /api/config
+        if (req.method === "POST" && url.pathname === "/api/config") {
+          const body = (await req.json()) as { geminiApiKey?: string; barkUrl?: string };
+          if (body.geminiApiKey !== undefined) {
+            config.geminiApiKey = body.geminiApiKey.trim() || undefined;
+          }
+          if (body.barkUrl !== undefined) {
+            config.barkUrl = body.barkUrl.trim() || undefined;
+          }
+          savePersistedConfigPatch({
+            geminiApiKey: body.geminiApiKey?.trim(),
+            barkUrl: body.barkUrl?.trim(),
+          });
+          return jsonResponse({
+            ok: true,
+            hasGeminiApiKey: Boolean(config.geminiApiKey),
+          });
+        }
+
         // GET /api/workspaces
         if (req.method === "GET" && url.pathname === "/api/workspaces") {
           return jsonResponse({ workspaces: hub.listWorkspaces() });

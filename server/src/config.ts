@@ -16,6 +16,7 @@ export interface HubConfig {
   antigravityBrainDir: string;
   antigravityLsAddress?: string;
   antigravityCsrfToken?: string;
+  geminiApiKey?: string;
   barkUrl?: string;
   workspaceRoots: string[];
 }
@@ -23,6 +24,7 @@ export interface HubConfig {
 interface PersistedConfig {
   token: string;
   barkUrl?: string;
+  geminiApiKey?: string;
   workspaceRoots?: string[];
 }
 
@@ -71,7 +73,28 @@ export function loadConfig(): HubConfig {
       join(home, ".gemini", "antigravity", "brain"),
     antigravityLsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
     antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
+    geminiApiKey: process.env.GEMINI_API_KEY || persisted.geminiApiKey,
     barkUrl: process.env.AGENTOTE_BARK_URL || persisted.barkUrl,
     workspaceRoots: persisted.workspaceRoots || [home],
   };
+}
+
+export function savePersistedConfigPatch(patch: {
+  geminiApiKey?: string;
+  barkUrl?: string;
+}): void {
+  const home = homedir();
+  const dataDir = process.env.AGENTOTE_DATA_DIR || join(home, ".agentote");
+  mkdirSync(dataDir, { recursive: true });
+  const configPath = join(dataDir, "config.json");
+  const existing = existsSync(configPath)
+    ? (JSON.parse(readFileSync(configPath, "utf8")) as PersistedConfig)
+    : { token: randomBytes(24).toString("hex") };
+
+  const updated: PersistedConfig = {
+    ...existing,
+    ...(patch.geminiApiKey !== undefined ? { geminiApiKey: patch.geminiApiKey || undefined } : {}),
+    ...(patch.barkUrl !== undefined ? { barkUrl: patch.barkUrl || undefined } : {}),
+  };
+  writeFileSync(configPath, JSON.stringify(updated, null, 2), { mode: 0o600 });
 }
