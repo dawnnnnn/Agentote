@@ -1,0 +1,391 @@
+import { useEffect, useState } from "react";
+import { FileCode2, Folder, RefreshCw, Terminal, X } from "lucide-react";
+import type { HubApi } from "../api";
+import type {
+  ArtifactItem,
+  FileBrowserResult,
+  QuickExecResult,
+  SessionSummary,
+  WorkspaceDiff,
+} from "../types";
+
+export type InspectorTab = "diff" | "files" | "terminal" | "artifacts";
+
+interface InspectorPaneProps {
+  api: HubApi;
+  session: SessionSummary;
+  activeTab: InspectorTab;
+  onChangeTab: (tab: InspectorTab) => void;
+  onClose: () => void;
+}
+
+export function InspectorPane({
+  api,
+  session,
+  activeTab,
+  onChangeTab,
+  onClose,
+}: InspectorPaneProps) {
+  return (
+    <aside className="inspector-pane">
+      <div className="drag-region" />
+      <div className="inspector-tabs">
+        <button
+          className={`inspector-tab ${activeTab === "diff" ? "active" : ""}`}
+          onClick={() => onChangeTab("diff")}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+            <FileCode2 size={13} /> 变更
+          </span>
+        </button>
+        <button
+          className={`inspector-tab ${activeTab === "files" ? "active" : ""}`}
+          onClick={() => onChangeTab("files")}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+            <Folder size={13} /> 文件
+          </span>
+        </button>
+        <button
+          className={`inspector-tab ${activeTab === "terminal" ? "active" : ""}`}
+          onClick={() => onChangeTab("terminal")}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+            <Terminal size={13} /> 终端
+          </span>
+        </button>
+        {session.agent === "antigravity" && (
+          <button
+            className={`inspector-tab ${activeTab === "artifacts" ? "active" : ""}`}
+            onClick={() => onChangeTab("artifacts")}
+          >
+            产物
+          </button>
+        )}
+
+        <button
+          className="icon-btn"
+          style={{ marginLeft: "auto" }}
+          onClick={onClose}
+          title="收起右侧面板"
+        >
+          <X size={14} />
+        </button>
+      </div>
+
+      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        {activeTab === "diff" && <DiffSubView api={api} session={session} />}
+        {activeTab === "files" && <FilesSubView api={api} sessionId={session.id} />}
+        {activeTab === "terminal" && <TerminalSubView api={api} sessionId={session.id} />}
+        {activeTab === "artifacts" && <ArtifactsSubView api={api} sessionId={session.id} />}
+      </div>
+    </aside>
+  );
+}
+
+function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary }) {
+  const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+
+  const reload = async () => {
+    setLoading(true);
+    try {
+      const r = await api.diff(session.id);
+      setDiff(r.diff);
+    } catch {
+      setDiff({ cwd: session.cwd, branch: "", files: [] });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void reload();
+  }, [session.id, session.changedFilesCount, session.status]);
+
+  if (loading && !diff) {
+    return <div style={{ padding: 18, fontSize: 12.5, color: "var(--text-secondary)" }}>加载变更中…</div>;
+  }
+
+  if (!diff || diff.files.length === 0) {
+    return (
+      <div style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)", fontSize: 13 }}>
+        <div>当前工作区暂无未提交变更</div>
+        <button className="btn" style={{ marginTop: 12 }} onClick={() => void reload()}>
+          <RefreshCw size={12} /> 刷新
+        </button>
+      </div>
+    );
+  }
+
+  const visibleFiles = selectedFile
+    ? diff.files.filter((f) => f.path === selectedFile)
+    : diff.files;
+
+  return (
+    <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      {/* Left: Syntax-highlighted Diff Cards */}
+      <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        {visibleFiles.map((file) => (
+          <div key={file.path} className="diff-file-card">
+            <div className="diff-file-header">
+              <span className="truncate" style={{ flex: 1, color: "var(--text-primary)" }}>
+                {file.path}
+              </span>
+              <span style={{ color: "var(--success)" }}>+{file.additions}</span>
+              <span style={{ color: "var(--danger)" }}>-{file.deletions}</span>
+            </div>
+            <div style={{ overflowX: "auto", padding: "6px 0" }}>
+              {file.patch.split("\n").map((line, i) => {
+                let cls = "diff-line";
+                if (line.startsWith("+") && !line.startsWith("+++")) cls += " add";
+                else if (line.startsWith("-") && !line.startsWith("---")) cls += " del";
+                else if (line.startsWith("@@")) cls += " hunk";
+                return (
+                  <div key={i} className={cls}>
+                    {line || " "}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Right: Compact Changed Files Tree */}
+      <div
+        style={{
+          width: 176,
+          borderLeft: "1px solid var(--border-subtle)",
+          overflowY: "auto",
+          padding: 8,
+          display: "flex",
+          flexDirection: "column",
+          gap: 2,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "4px 6px 8px",
+            fontSize: 11.5,
+            color: "var(--text-secondary)",
+          }}
+        >
+          <span>变更文件 ({diff.files.length})</span>
+          <button className="icon-btn" onClick={() => void reload()} title="刷新 Diff">
+            <RefreshCw size={11} />
+          </button>
+        </div>
+
+        <button
+          className={`session-item ${selectedFile === null ? "active" : ""}`}
+          style={{ paddingLeft: 8, fontSize: 12 }}
+          onClick={() => setSelectedFile(null)}
+        >
+          全部文件
+        </button>
+
+        {diff.files.map((f) => {
+          const name = f.path.split("/").pop() || f.path;
+          return (
+            <button
+              key={f.path}
+              className={`session-item ${selectedFile === f.path ? "active" : ""}`}
+              style={{ paddingLeft: 8, fontSize: 12 }}
+              onClick={() => setSelectedFile(f.path)}
+              title={f.path}
+            >
+              <span className="truncate" style={{ flex: 1 }}>
+                {name}
+              </span>
+              <span
+                className="status-dot"
+                style={{
+                  background:
+                    f.status === "deleted"
+                      ? "var(--danger)"
+                      : f.status === "added" || f.status === "untracked"
+                        ? "var(--success)"
+                        : "var(--warning)",
+                }}
+              />
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
+  const [res, setRes] = useState<FileBrowserResult | null>(null);
+  const load = (p: string) => {
+    void api.files(sessionId, p).then(setRes);
+  };
+  useEffect(() => load(""), [sessionId]);
+
+  const goUp = () => {
+    if (!res?.currentPath) return;
+    const parts = res.currentPath.split("/");
+    parts.pop();
+    load(parts.join("/"));
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "8px 12px",
+          borderBottom: "1px solid var(--border-subtle)",
+          fontSize: 12,
+        }}
+      >
+        {res?.currentPath && (
+          <button className="btn" onClick={goUp}>
+            上级
+          </button>
+        )}
+        <span className="truncate" style={{ color: "var(--text-secondary)", fontFamily: "monospace" }}>
+          /{res?.currentPath || ""}
+        </span>
+      </div>
+      <div style={{ flex: 1, overflow: "auto", padding: 10 }}>
+        {res?.entries ? (
+          res.entries.map((entry) => (
+            <button
+              key={entry.path}
+              className="session-item"
+              style={{ paddingLeft: 10 }}
+              onClick={() => load(entry.path)}
+            >
+              <span className="truncate" style={{ flex: 1 }}>
+                {entry.isDirectory ? "📁 " : "📄 "}
+                {entry.name}
+              </span>
+            </button>
+          ))
+        ) : (
+          <pre
+            style={{
+              margin: 0,
+              fontSize: 12,
+              lineHeight: 1.55,
+              whiteSpace: "pre-wrap",
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+            }}
+          >
+            {res?.isBinary ? "二进制文件" : res?.fileContent || "加载中…"}
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TerminalSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
+  const [cmd, setCmd] = useState("");
+  const [history, setHistory] = useState<QuickExecResult[]>([]);
+  const [running, setRunning] = useState(false);
+
+  const run = async (commandToRun?: string) => {
+    const c = (commandToRun ?? cmd).trim();
+    if (!c || running) return;
+    if (!commandToRun) setCmd("");
+    setRunning(true);
+    try {
+      const r = await api.exec(sessionId, c);
+      setHistory((prev) => [r, ...prev]);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: "1px solid var(--border-subtle)" }}>
+        {["git status -sb", "git log -5 --oneline", "ls -la"].map((preset) => (
+          <button key={preset} className="btn" onClick={() => void run(preset)}>
+            {preset}
+          </button>
+        ))}
+      </div>
+      <div style={{ flex: 1, overflow: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+        {history.map((h, idx) => (
+          <div key={idx} style={{ background: "var(--bg-card)", padding: 10, borderRadius: 8, fontSize: 12 }}>
+            <div style={{ fontFamily: "monospace", fontWeight: 600 }}>$ {h.command}</div>
+            {h.stdout && <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{h.stdout}</pre>}
+            {h.stderr && (
+              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--danger)" }}>
+                {h.stderr}
+              </pre>
+            )}
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 8, padding: 10, borderTop: "1px solid var(--border-subtle)" }}>
+        <input
+          value={cmd}
+          onChange={(e) => setCmd(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void run()}
+          placeholder="输入命令在工作区执行…"
+          style={{
+            flex: 1,
+            padding: "7px 10px",
+            borderRadius: 8,
+            border: "1px solid var(--border-strong)",
+            background: "var(--bg-card)",
+            color: "var(--text-primary)",
+            fontFamily: "monospace",
+            fontSize: 12,
+          }}
+        />
+        <button className="btn btn-primary" disabled={running} onClick={() => void run()}>
+          运行
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ArtifactsSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
+  const [items, setItems] = useState<ArtifactItem[]>([]);
+  const [selected, setSelected] = useState<ArtifactItem | null>(null);
+
+  useEffect(() => {
+    void api.artifacts(sessionId).then((r) => {
+      setItems(r.artifacts);
+      setSelected(r.artifacts[0] || null);
+    });
+  }, [api, sessionId]);
+
+  if (items.length === 0) {
+    return <div style={{ padding: 20, fontSize: 12.5, color: "var(--text-secondary)" }}>暂无 Antigravity 产物</div>;
+  }
+
+  return (
+    <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div style={{ width: 160, overflowY: "auto", borderRight: "1px solid var(--border-subtle)", padding: 8 }}>
+        {items.map((a) => (
+          <button
+            key={a.path}
+            className={`session-item ${a.path === selected?.path ? "active" : ""}`}
+            style={{ paddingLeft: 8 }}
+            onClick={() => setSelected(a)}
+          >
+            <span className="truncate">{a.name}</span>
+          </button>
+        ))}
+      </div>
+      <pre style={{ flex: 1, margin: 0, padding: 14, overflow: "auto", fontSize: 12.5, whiteSpace: "pre-wrap" }}>
+        {selected?.content || ""}
+      </pre>
+    </div>
+  );
+}

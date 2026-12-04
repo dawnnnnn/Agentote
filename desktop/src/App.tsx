@@ -7,12 +7,8 @@ import {
 } from "./api";
 import { HomeComposer } from "./components/HomeComposer";
 import {
-  ArtifactsModal,
-  DiffModal,
-  FilesModal,
   HubSettingsModal,
   PairPhoneModal,
-  TerminalModal,
 } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
 import { Sidebar } from "./components/Sidebar";
@@ -43,9 +39,7 @@ export function App() {
   const lastSeqRef = useRef<Record<string, number>>({});
   const wsRef = useRef<WebSocket | null>(null);
 
-  const [modal, setModal] = useState<
-    null | "pair" | "settings" | "diff" | "files" | "terminal" | "artifacts"
-  >(null);
+  const [modal, setModal] = useState<null | "pair" | "settings">(null);
 
   const token = localInfo?.token || pairInfo?.token || "";
   const api = useMemo(() => new HubApi("http://127.0.0.1:8787", token), [token]);
@@ -297,6 +291,8 @@ export function App() {
       <main className="main-canvas">
         {selectedSession ? (
           <SessionView
+            api={api}
+            deviceName={deviceName}
             session={selectedSession}
             entries={timelines[selectedSession.id] || []}
             approvals={approvals[selectedSession.id] || []}
@@ -309,10 +305,6 @@ export function App() {
               api.respondApproval(selectedSession.id, aid, decision)
             }
             onCancel={() => api.cancelSession(selectedSession.id)}
-            onOpenDiff={() => setModal("diff")}
-            onOpenFiles={() => setModal("files")}
-            onOpenTerminal={() => setModal("terminal")}
-            onOpenArtifacts={() => setModal("artifacts")}
           />
         ) : (
           <HomeComposer
@@ -353,19 +345,6 @@ export function App() {
           onReconnect={() => connectHub()}
           onClose={() => setModal(null)}
         />
-      )}
-
-      {modal === "diff" && selectedSession && (
-        <DiffModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
-      )}
-      {modal === "files" && selectedSession && (
-        <FilesModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
-      )}
-      {modal === "terminal" && selectedSession && (
-        <TerminalModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
-      )}
-      {modal === "artifacts" && selectedSession && (
-        <ArtifactsModal api={api} sessionId={selectedSession.id} onClose={() => setModal(null)} />
       )}
     </div>
   );

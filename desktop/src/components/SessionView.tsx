@@ -1,19 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { marked } from "marked";
 import {
+  ArrowDown,
   ArrowUp,
   ChevronRight,
+  Copy,
   Eye,
-  FileCode2,
-  FolderOpen,
   GitBranch,
   Hand,
+  PanelRight,
   Square,
-  Terminal,
+  Wrench,
 } from "lucide-react";
+import type { HubApi } from "../api";
 import type { ApprovalDecision, ApprovalRequest, SessionSummary, TimelineEntry } from "../types";
 import { AgentIcon, agentColor, agentLabel } from "./AgentIcon";
+import { InspectorPane, type InspectorTab } from "./InspectorPane";
+
+marked.setOptions({ breaks: true, gfm: true });
 
 interface SessionViewProps {
+  api: HubApi;
+  deviceName: string;
   session: SessionSummary;
   entries: TimelineEntry[];
   approvals: ApprovalRequest[];
@@ -21,13 +29,15 @@ interface SessionViewProps {
   onSendMessage: (text: string) => Promise<void>;
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   onCancel: () => Promise<void>;
-  onOpenDiff: () => void;
-  onOpenFiles: () => void;
-  onOpenTerminal: () => void;
-  onOpenArtifacts: () => void;
 }
 
+type RenderBlock =
+  | { kind: "entry"; entry: TimelineEntry }
+  | { kind: "tool_group"; id: string; tools: Extract<TimelineEntry, { kind: "tool" }>[] };
+
 export function SessionView({
+  api,
+  deviceName,
   session,
   entries,
   approvals,
@@ -35,18 +45,40 @@ export function SessionView({
   onSendMessage,
   onRespondApproval,
   onCancel,
-  onOpenDiff,
-  onOpenFiles,
-  onOpenTerminal,
-  onOpenArtifacts,
 }: SessionViewProps) {
   const [draft, setDraft] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [showInspector, setShowInspector] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [entries.length]);
+
+  // Group consecutive tool calls into compact summary blocks (matching reference screenshot)
+  const blocks = useMemo<RenderBlock[]>(() => {
+    const out: RenderBlock[] = [];
+    let toolBuf: Extract<TimelineEntry, { kind: "tool" }>[] = [];
+
+    const flushTools = () => {
+      if (toolBuf.length > 0) {
+        out.push({ kind: "tool_group", id: `tg_${toolBuf[0].id}`, tools: toolBuf });
+        toolBuf = [];
+      }
+    };
+
+    for (const entry of entries) {
+      if (entry.kind === "tool") {
+        toolBuf.push(entry);
+      } else {
+        flushTools();
+        out.push({ kind: "entry", entry });
+      }
+    }
+    flushTools();
+    return out;
+  }, [entries]);
 
   const send = async () => {
     const text = draft.trim();
@@ -59,369 +91,420 @@ export function SessionView({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div className="drag-region" />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          padding: "8px 20px 12px",
-          borderBottom: "1px solid var(--border-subtle)",
-        }}
-      >
-        <AgentIcon agent={session.agent} size={15} />
-        <span style={{ fontWeight: 600, fontSize: 14 }}>{session.title}</span>
-        <span
-          style={{
-            fontSize: 11.5,
-            padding: "2px 8px",
-            borderRadius: 999,
-            background: "rgba(255,255,255,0.08)",
-            color: agentColor(session.agent),
-          }}
-        >
-          {agentLabel(session.agent)}
-        </span>
-        {session.branch && (
-          <span
+      <div className="workbench-body">
+        {/* Center Conversation Column */}
+        <div className="chat-column">
+          <div className="drag-region" />
+          <div
             style={{
-              display: "inline-flex",
+              display: "flex",
               alignItems: "center",
-              gap: 4,
-              fontSize: 12,
-              color: "var(--text-secondary)",
+              gap: 10,
+              padding: "6px 18px 12px",
+              borderBottom: "1px solid var(--border-subtle)",
             }}
           >
-            <GitBranch size={12} />
-            {session.branch}
-          </span>
-        )}
-        <span
-          className="truncate"
-          style={{ fontSize: 11.5, color: "var(--text-muted)", fontFamily: "monospace", flex: 1 }}
-        >
-          {session.cwd}
-        </span>
+            <span style={{ fontWeight: 600, fontSize: 13.5 }} className="truncate">
+              {session.title}
+            </span>
+            <span style={{ color: "var(--text-muted)" }}>·</span>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                fontSize: 12,
+                color: agentColor(session.agent),
+              }}
+            >
+              <AgentIcon agent={session.agent} size={13} />
+              {deviceName} · {agentLabel(session.agent)}
+            </span>
+            {session.branch && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  fontSize: 11.5,
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <GitBranch size={11} />
+                {session.branch}
+              </span>
+            )}
+            <div style={{ flex: 1 }} />
+            <button
+              className="btn"
+              onClick={() => setShowInspector((v) => !v)}
+              title="切换右侧变更/文件/终端面板"
+            >
+              <PanelRight size={13} />
+              {showInspector ? "收起面板" : "变更与文件"}
+            </button>
+          </div>
 
-        <button className="btn" onClick={onOpenFiles}>
-          <FolderOpen size={13} /> 文件
-        </button>
-        <button className="btn" onClick={onOpenTerminal}>
-          <Terminal size={13} /> 终端
-        </button>
-        {session.agent === "antigravity" && (
-          <button className="btn" onClick={onOpenArtifacts}>
-            产物
-          </button>
-        )}
-        <button className="btn" onClick={onOpenDiff}>
-          <FileCode2 size={13} /> Diff
-        </button>
-      </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: "18px 24px" }}>
+            <div
+              style={{
+                maxWidth: 740,
+                margin: "0 auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 14,
+              }}
+            >
+              {blocks.map((block) => {
+                if (block.kind === "tool_group") {
+                  const open = Boolean(expanded[block.id]);
+                  const hasRunning = block.tools.some((t) => t.status === "running");
+                  const hasError = block.tools.some((t) => t.status === "error");
+                  const summaryText =
+                    block.tools.length === 1
+                      ? `${block.tools[0].name}: ${block.tools[0].inputSummary.replace(/\n/g, " ").slice(0, 64)}`
+                      : `执行了 ${block.tools.length} 次工具调用`;
 
-      <div style={{ flex: 1, overflowY: "auto", padding: "20px 24px" }}>
-        <div
-          style={{
-            maxWidth: 820,
-            margin: "0 auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 12,
-          }}
-        >
-          {entries.map((entry) => {
-            if (entry.kind === "user") {
-              return (
-                <div key={entry.id} style={{ display: "flex", justifyContent: "flex-end" }}>
-                  <div
-                    style={{
-                      background: "var(--accent)",
-                      color: "#fff",
-                      padding: "10px 14px",
-                      borderRadius: 14,
-                      maxWidth: "75%",
-                      fontSize: 13.5,
-                      whiteSpace: "pre-wrap",
-                    }}
-                  >
-                    {entry.text}
-                  </div>
+                  return (
+                    <div key={block.id} className="tool-summary-card">
+                      <button
+                        onClick={() => setExpanded((p) => ({ ...p, [block.id]: !p[block.id] }))}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          width: "100%",
+                          background: "none",
+                          border: "none",
+                          color: "var(--text-secondary)",
+                          cursor: "pointer",
+                          padding: 0,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <ChevronRight
+                          size={13}
+                          style={{ transform: open ? "rotate(90deg)" : "none", transition: "0.15s" }}
+                        />
+                        <Wrench
+                          size={13}
+                          color={
+                            hasError
+                              ? "var(--danger)"
+                              : hasRunning
+                                ? "var(--agy)"
+                                : "var(--text-secondary)"
+                          }
+                        />
+                        <span className="truncate" style={{ flex: 1, textAlign: "left" }}>
+                          {summaryText}
+                        </span>
+                      </button>
+
+                      {open && (
+                        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                          {block.tools.map((t) => (
+                            <div
+                              key={t.id}
+                              style={{
+                                background: "rgba(0,0,0,0.28)",
+                                borderRadius: 8,
+                                padding: "8px 10px",
+                                fontFamily: "monospace",
+                                fontSize: 11.5,
+                              }}
+                            >
+                              <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>
+                                {t.name} ({t.status})
+                              </div>
+                              {t.inputSummary && (
+                                <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", color: "var(--text-secondary)" }}>
+                                  {t.inputSummary}
+                                </pre>
+                              )}
+                              {t.output && (
+                                <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--text-primary)" }}>
+                                  {t.output}
+                                </pre>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                const entry = block.entry;
+                if (entry.kind === "user") {
+                  return (
+                    <div key={entry.id} style={{ display: "flex", justifyContent: "flex-end" }}>
+                      <div
+                        style={{
+                          background: "#23252c",
+                          border: "1px solid var(--border-subtle)",
+                          color: "var(--text-primary)",
+                          padding: "10px 14px",
+                          borderRadius: 14,
+                          maxWidth: "78%",
+                          fontSize: 13.5,
+                          lineHeight: 1.55,
+                          whiteSpace: "pre-wrap",
+                        }}
+                      >
+                        {entry.text}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (entry.kind === "assistant") {
+                  const html = marked.parse(entry.text) as string;
+                  return (
+                    <div key={entry.id} style={{ padding: "2px 0" }}>
+                      <div
+                        className="markdown-prose"
+                        dangerouslySetInnerHTML={{ __html: html }}
+                      />
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                        {entry.isStreaming && (
+                          <span style={{ fontSize: 11.5, color: "var(--agy)" }}>生成中…</span>
+                        )}
+                        <button
+                          className="icon-btn"
+                          title="复制回复"
+                          onClick={() => void navigator.clipboard.writeText(entry.text)}
+                        >
+                          <Copy size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (entry.kind === "thinking") {
+                  const open = Boolean(expanded[entry.id]);
+                  return (
+                    <div key={entry.id} className="tool-summary-card">
+                      <button
+                        onClick={() => setExpanded((p) => ({ ...p, [entry.id]: !p[entry.id] }))}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          background: "none",
+                          border: "none",
+                          color: "var(--text-secondary)",
+                          cursor: "pointer",
+                          padding: 0,
+                          fontSize: 12,
+                        }}
+                      >
+                        <ChevronRight
+                          size={13}
+                          style={{ transform: open ? "rotate(90deg)" : "none", transition: "0.15s" }}
+                        />
+                        思考过程
+                      </button>
+                      {open && (
+                        <div style={{ marginTop: 8, whiteSpace: "pre-wrap", fontSize: 12, color: "var(--text-secondary)" }}>
+                          {entry.text}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (entry.kind === "notice") {
+                  return (
+                    <div
+                      key={entry.id}
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: 10,
+                        fontSize: 12,
+                        background: entry.isError ? "rgba(235,77,82,0.12)" : "rgba(255,255,255,0.05)",
+                        color: entry.isError ? "var(--danger)" : "var(--text-secondary)",
+                      }}
+                    >
+                      {entry.text}
+                    </div>
+                  );
+                }
+                return null;
+              })}
+              <div ref={bottomRef} />
+            </div>
+          </div>
+
+          {firstApproval && (
+            <div style={{ maxWidth: 740, width: "100%", margin: "0 auto 10px", padding: "0 24px" }}>
+              <div
+                style={{
+                  background: "var(--bg-sidebar)",
+                  border: "1px solid rgba(245,158,35,0.5)",
+                  borderRadius: 14,
+                  padding: 14,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13 }}>
+                  <Hand size={15} color="var(--warning)" />
+                  <span>{firstApproval.title}</span>
+                  <span style={{ marginLeft: "auto", fontSize: 11, fontFamily: "monospace", color: "var(--warning)" }}>
+                    {firstApproval.toolName}
+                  </span>
                 </div>
-              );
-            }
-
-            if (entry.kind === "assistant") {
-              return (
-                <div
-                  key={entry.id}
+                <pre
                   style={{
-                    background: "var(--bg-card)",
-                    border: "1px solid var(--border-subtle)",
-                    padding: "12px 16px",
-                    borderRadius: 14,
-                    fontSize: 13.5,
-                    lineHeight: 1.6,
+                    margin: 0,
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "rgba(0,0,0,0.3)",
+                    fontSize: 12,
                     whiteSpace: "pre-wrap",
                   }}
                 >
-                  {entry.text}
-                  {entry.isStreaming && (
-                    <span style={{ color: "var(--text-secondary)", marginLeft: 6 }}>▍</span>
-                  )}
+                  {firstApproval.summary}
+                </pre>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button
+                    className="btn btn-danger"
+                    onClick={() => void onRespondApproval(firstApproval.id, "deny")}
+                  >
+                    拒绝
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => void onRespondApproval(firstApproval.id, "always")}
+                  >
+                    本会话始终允许
+                  </button>
+                  <button
+                    className="btn btn-success"
+                    onClick={() => void onRespondApproval(firstApproval.id, "allow")}
+                  >
+                    允许
+                  </button>
                 </div>
-              );
-            }
+              </div>
+            </div>
+          )}
 
-            if (entry.kind === "thinking") {
-              const open = Boolean(expanded[entry.id]);
-              return (
+          {suggestions.length > 0 && !session.readOnly && (
+            <div
+              style={{
+                maxWidth: 740,
+                width: "100%",
+                margin: "0 auto",
+                padding: "4px 24px 8px",
+                display: "flex",
+                gap: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              {suggestions.map((s) => (
+                <button key={s} className="btn" onClick={() => void onSendMessage(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Floating Bottom Composer */}
+          <div style={{ padding: "8px 24px 16px" }}>
+            <div style={{ maxWidth: 740, margin: "0 auto", position: "relative" }}>
+              <button
+                className="btn"
+                style={{
+                  position: "absolute",
+                  right: 12,
+                  top: -36,
+                  borderRadius: 999,
+                  padding: "4px 10px",
+                  fontSize: 11.5,
+                }}
+                onClick={() => bottomRef.current?.scrollIntoView({ behavior: "smooth" })}
+              >
+                <ArrowDown size={11} /> 到底部
+              </button>
+
+              {session.readOnly ? (
                 <div
-                  key={entry.id}
+                  className="composer-box"
                   style={{
-                    background: "rgba(255,255,255,0.03)",
-                    borderRadius: 10,
-                    padding: "8px 12px",
-                    fontSize: 12,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: "12px 16px",
+                    fontSize: 12.5,
                     color: "var(--text-secondary)",
                   }}
                 >
+                  <Eye size={14} color="var(--agy)" />
+                  <span>Antigravity 桌面端实时镜像 · 右侧可随时查看产物与文件变更</span>
                   <button
-                    onClick={() => setExpanded((p) => ({ ...p, [entry.id]: !p[entry.id] }))}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      background: "none",
-                      border: "none",
-                      color: "inherit",
-                      cursor: "pointer",
-                      padding: 0,
-                      fontSize: 12,
+                    className="btn"
+                    style={{ marginLeft: "auto" }}
+                    onClick={() => {
+                      setShowInspector(true);
+                      setInspectorTab("artifacts");
                     }}
                   >
-                    <ChevronRight
-                      size={13}
-                      style={{ transform: open ? "rotate(90deg)" : "none", transition: "0.15s" }}
-                    />
-                    Thinking
+                    查看产物
                   </button>
-                  {open && (
-                    <div style={{ marginTop: 8, whiteSpace: "pre-wrap" }}>{entry.text}</div>
-                  )}
                 </div>
-              );
-            }
-
-            if (entry.kind === "tool") {
-              const open = Boolean(expanded[entry.id]);
-              const color =
-                entry.status === "error"
-                  ? "var(--danger)"
-                  : entry.status === "running"
-                    ? "var(--agy)"
-                    : "var(--success)";
-              return (
-                <div
-                  key={entry.id}
-                  style={{
-                    background: "rgba(255,255,255,0.04)",
-                    border: "1px solid var(--border-subtle)",
-                    borderRadius: 10,
-                    padding: "8px 12px",
-                    fontSize: 12,
-                  }}
-                >
-                  <button
-                    onClick={() => setExpanded((p) => ({ ...p, [entry.id]: !p[entry.id] }))}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      width: "100%",
-                      background: "none",
-                      border: "none",
-                      color: "var(--text-primary)",
-                      cursor: "pointer",
-                      padding: 0,
-                      fontSize: 12,
+              ) : (
+                <div className="composer-box" style={{ padding: "10px 14px" }}>
+                  <textarea
+                    className="composer-textarea"
+                    style={{ minHeight: 42, maxHeight: 130 }}
+                    placeholder={`继续指令，向 ${agentLabel(session.agent)} 发送消息…`}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void send();
+                      }
                     }}
-                  >
-                    <span className="status-dot" style={{ background: color }} />
-                    <span style={{ fontFamily: "monospace", fontWeight: 600 }}>{entry.name}</span>
-                    <span className="truncate" style={{ color: "var(--text-secondary)", flex: 1, textAlign: "left" }}>
-                      {entry.inputSummary.replace(/\n/g, " ")}
+                  />
+                  <div className="composer-toolbar" style={{ marginTop: 4 }}>
+                    <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                      {session.model || "Default"} · Enter 发送，Shift+Enter 换行
                     </span>
-                  </button>
-                  {open && (
-                    <div
-                      style={{
-                        marginTop: 8,
-                        paddingTop: 8,
-                        borderTop: "1px solid var(--border-subtle)",
-                        fontFamily: "monospace",
-                        fontSize: 11.5,
-                        whiteSpace: "pre-wrap",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      {entry.inputSummary}
-                      {entry.output ? `\n\n${entry.output}` : ""}
-                    </div>
-                  )}
+                    {session.status === "running" ? (
+                      <button className="btn btn-danger" onClick={() => void onCancel()}>
+                        <Square size={12} /> 中断
+                      </button>
+                    ) : (
+                      <button
+                        className="submit-circle"
+                        disabled={!draft.trim()}
+                        onClick={() => void send()}
+                      >
+                        <ArrowUp size={15} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              );
-            }
-
-            return (
-              <div
-                key={entry.id}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: 10,
-                  fontSize: 12,
-                  background: entry.isError ? "rgba(235,77,82,0.12)" : "rgba(255,255,255,0.05)",
-                  color: entry.isError ? "var(--danger)" : "var(--text-secondary)",
-                }}
-              >
-                {entry.text}
-              </div>
-            );
-          })}
-          <div ref={bottomRef} />
-        </div>
-      </div>
-
-      {firstApproval && (
-        <div style={{ maxWidth: 820, width: "100%", margin: "0 auto 12px", padding: "0 24px" }}>
-          <div
-            style={{
-              background: "var(--bg-sidebar)",
-              border: "1px solid rgba(245,158,35,0.5)",
-              borderRadius: 14,
-              padding: 14,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13 }}>
-              <Hand size={15} color="var(--warning)" />
-              <span>{firstApproval.title}</span>
-              <span style={{ marginLeft: "auto", fontSize: 11, fontFamily: "monospace", color: "var(--warning)" }}>
-                {firstApproval.toolName}
-              </span>
-            </div>
-            <pre
-              style={{
-                margin: 0,
-                padding: 10,
-                borderRadius: 8,
-                background: "rgba(0,0,0,0.3)",
-                fontSize: 12,
-                whiteSpace: "pre-wrap",
-              }}
-            >
-              {firstApproval.summary}
-            </pre>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button
-                className="btn btn-danger"
-                onClick={() => void onRespondApproval(firstApproval.id, "deny")}
-              >
-                拒绝
-              </button>
-              <button
-                className="btn"
-                onClick={() => void onRespondApproval(firstApproval.id, "always")}
-              >
-                本会话始终允许
-              </button>
-              <button
-                className="btn btn-success"
-                onClick={() => void onRespondApproval(firstApproval.id, "allow")}
-              >
-                允许
-              </button>
+              )}
             </div>
           </div>
         </div>
-      )}
 
-      {suggestions.length > 0 && !session.readOnly && (
-        <div
-          style={{
-            maxWidth: 820,
-            width: "100%",
-            margin: "0 auto",
-            padding: "4px 24px 8px",
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          {suggestions.map((s) => (
-            <button key={s} className="btn" onClick={() => void onSendMessage(s)}>
-              {s}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div
-        style={{
-          borderTop: "1px solid var(--border-subtle)",
-          padding: "12px 24px",
-          background: "var(--bg-main)",
-        }}
-      >
-        <div style={{ maxWidth: 820, margin: "0 auto" }}>
-          {session.readOnly ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
-              <Eye size={14} color="var(--agy)" />
-              <span>Antigravity 桌面端实时镜像 · 自动同步本地对话与产物</span>
-              <button className="btn" style={{ marginLeft: "auto" }} onClick={onOpenArtifacts}>
-                查看 Artifacts
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void send();
-                  }
-                }}
-                placeholder={`给 ${agentLabel(session.agent)} 发送指令…`}
-                style={{
-                  flex: 1,
-                  padding: "10px 14px",
-                  borderRadius: 12,
-                  border: "1px solid var(--border-strong)",
-                  background: "var(--bg-card)",
-                  color: "var(--text-primary)",
-                  fontSize: 13.5,
-                  outline: "none",
-                }}
-              />
-              {session.status === "running" ? (
-                <button className="btn btn-danger" onClick={() => void onCancel()}>
-                  <Square size={13} /> 中断
-                </button>
-              ) : (
-                <button
-                  className="submit-circle"
-                  disabled={!draft.trim()}
-                  onClick={() => void send()}
-                >
-                  <ArrowUp size={15} />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        {/* Right Docked Inspector Panel */}
+        {showInspector && (
+          <InspectorPane
+            api={api}
+            session={session}
+            activeTab={inspectorTab}
+            onChangeTab={setInspectorTab}
+            onClose={() => setShowInspector(false)}
+          />
+        )}
       </div>
     </div>
   );
