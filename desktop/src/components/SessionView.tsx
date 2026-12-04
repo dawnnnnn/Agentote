@@ -254,13 +254,13 @@ export function SessionView({
                     <div key={entry.id} style={{ display: "flex", justifyContent: "flex-end" }}>
                       <div
                         style={{
-                          background: "#23252c",
+                          background: "var(--bg-elevated)",
                           border: "1px solid var(--border-subtle)",
                           color: "var(--text-primary)",
                           padding: "10px 14px",
                           borderRadius: 14,
                           maxWidth: "78%",
-                          fontSize: 13.5,
+                          fontSize: "var(--font-size-base)",
                           lineHeight: 1.55,
                           whiteSpace: "pre-wrap",
                         }}
