@@ -91,40 +91,46 @@ struct AgentIconView: View {
                 }
 
             case .codex:
-                // OpenAI / Codex hexagonal knot
-                let rOuter = min(w, h) * 0.40
-                let rInner = min(w, h) * 0.18
-                var hex = Path()
+                // OpenAI / Codex 6-loop interlocking rosette
+                let loopRadius = min(w, h) * 0.24
+                let offset = min(w, h) * 0.21
                 for i in 0..<6 {
-                    let a = Double(i) * (.pi / 3.0) - .pi / 6.0
-                    let pt = CGPoint(x: cx + cos(a) * rInner, y: cy + sin(a) * rInner)
-                    if i == 0 { hex.move(to: pt) } else { hex.addLine(to: pt) }
-                }
-                hex.closeSubpath()
-                ctx.stroke(hex, with: .color(color), style: StrokeStyle(lineWidth: max(1.3, size * 0.11), lineJoin: .round))
-
-                for i in 0..<6 {
-                    let a = Double(i) * (.pi / 3.0) - .pi / 6.0
-                    let p1 = CGPoint(x: cx + cos(a) * rInner, y: cy + sin(a) * rInner)
-                    let a2 = a + .pi / 4.2
-                    let p2 = CGPoint(x: cx + cos(a2) * rOuter, y: cy + sin(a2) * rOuter)
-                    var petal = Path()
-                    petal.move(to: p1)
-                    petal.addLine(to: p2)
-                    ctx.stroke(petal, with: .color(color), style: StrokeStyle(lineWidth: max(1.3, size * 0.11), lineCap: .round))
+                    let angle = Double(i) * (.pi / 3.0)
+                    let lx = cx + cos(angle) * offset
+                    let ly = cy + sin(angle) * offset
+                    let rect = CGRect(
+                        x: lx - loopRadius,
+                        y: ly - loopRadius,
+                        width: loopRadius * 2,
+                        height: loopRadius * 2
+                    )
+                    ctx.stroke(
+                        Path(roundedRect: rect, cornerRadius: loopRadius),
+                        with: .color(color),
+                        style: StrokeStyle(lineWidth: max(1.2, size * 0.10))
+                    )
                 }
 
             case .antigravity:
-                // Antigravity delta arch
-                var delta = Path()
-                delta.move(to: CGPoint(x: cx, y: h * 0.1))
-                delta.addLine(to: CGPoint(x: w * 0.16, y: h * 0.88))
-                delta.addQuadCurve(
-                    to: CGPoint(x: w * 0.84, y: h * 0.88),
-                    control: CGPoint(x: cx, y: h * 0.62)
+                // Antigravity smooth curved A-arch
+                var arch = Path()
+                arch.move(to: CGPoint(x: cx, y: h * 0.12))
+                arch.addCurve(
+                    to: CGPoint(x: w * 0.16, y: h * 0.86),
+                    control1: CGPoint(x: w * 0.36, y: h * 0.14),
+                    control2: CGPoint(x: w * 0.28, y: h * 0.62)
                 )
-                delta.closeSubpath()
-                ctx.stroke(delta, with: .color(color), style: StrokeStyle(lineWidth: max(1.4, size * 0.12), lineCap: .round, lineJoin: .round))
+                arch.addQuadCurve(
+                    to: CGPoint(x: w * 0.84, y: h * 0.86),
+                    control: CGPoint(x: cx, y: h * 0.56)
+                )
+                arch.addCurve(
+                    to: CGPoint(x: cx, y: h * 0.12),
+                    control1: CGPoint(x: w * 0.72, y: h * 0.62),
+                    control2: CGPoint(x: w * 0.64, y: h * 0.14)
+                )
+                arch.closeSubpath()
+                ctx.fill(arch, with: .color(color))
             }
         }
         .frame(width: size, height: size)
