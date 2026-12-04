@@ -8,6 +8,8 @@ import {
 import { HomeComposer } from "./components/HomeComposer";
 import { PairPhoneModal } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { DEFAULT_MONO, DEFAULT_SANS, ZOOM_STEP, clampZoom } from "./fonts";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { SplitResizer } from "./components/SplitResizer";
@@ -81,13 +83,54 @@ export function App() {
     const root = document.documentElement;
     root.dataset.editor = appearance.editorTheme;
     const fontMap = {
-      system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif',
+      system: DEFAULT_SANS,
       serif: 'Georgia, "Times New Roman", "Songti SC", serif',
-      mono: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      mono: DEFAULT_MONO,
     };
-    root.style.setProperty("--font-sans", fontMap[appearance.fontStyle]);
+    const sans = appearance.fontFamily
+      ? `${appearance.fontFamily}, ${fontMap.system}`
+      : fontMap[appearance.fontStyle];
+    root.style.setProperty("--font-sans", sans);
+    root.style.setProperty(
+      "--font-mono",
+      appearance.monoFamily ? `${appearance.monoFamily}, ${DEFAULT_MONO}` : DEFAULT_MONO,
+    );
     root.style.setProperty("--font-size-base", `${appearance.fontSize}px`);
-  }, [appearance.editorTheme, appearance.fontStyle, appearance.fontSize]);
+  }, [
+    appearance.editorTheme,
+    appearance.fontStyle,
+    appearance.fontSize,
+    appearance.fontFamily,
+    appearance.monoFamily,
+  ]);
+
+  // 界面缩放：应用到 webview，并支持 Cmd/Ctrl + / - / 0
+  const zoom = appearance.zoom ?? 1;
+  useEffect(() => {
+    void getCurrentWebview()
+      .setZoom(zoom)
+      .catch(() => {
+        (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(zoom);
+      });
+  }, [zoom]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      let delta: number | null = null;
+      if (e.key === "=" || e.key === "+") delta = ZOOM_STEP;
+      else if (e.key === "-" || e.key === "_") delta = -ZOOM_STEP;
+      else if (e.key === "0") delta = 0;
+      if (delta === null) return;
+      e.preventDefault();
+      setAppearance((a) => ({
+        ...a,
+        zoom: delta === 0 ? 1 : clampZoom((a.zoom ?? 1) + (delta as number)),
+      }));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const resizeSidebar = (dx: number) => {
     setSidebarWidth((w) => {

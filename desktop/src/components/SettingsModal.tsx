@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Laptop, Palette, RefreshCw, Sparkles } from "lucide-react";
 import type { HubApi } from "../api";
+import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts } from "../fonts";
 import type {
   AppearanceSettings,
   ColorMode,
@@ -48,6 +49,9 @@ export function SettingsModal({
   const [savedKeyMsg, setSavedKeyMsg] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [customSans, setCustomSans] = useState("");
+  const fonts = useMemo(() => detectFonts(), []);
+  const zoom = appearance.zoom ?? 1;
 
   useEffect(() => {
     if (isConnected) {
@@ -85,72 +89,35 @@ export function SettingsModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card wide"
-        style={{ width: 720, height: 520, padding: 0, overflow: "hidden", gap: 0 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            padding: "14px 18px",
-            borderBottom: "1px solid var(--border-subtle)",
-          }}
-        >
-          <span style={{ fontWeight: 600, fontSize: 15 }}>设置</span>
+      <div className="modal-card wide settings-card" onClick={(e) => e.stopPropagation()}>
+        <div className="settings-header">
+          <span className="settings-title">设置</span>
           <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
             完成
           </button>
         </div>
 
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-          {/* Left Settings Nav */}
-          <div
-            style={{
-              width: 176,
-              borderRight: "1px solid var(--border-subtle)",
-              padding: 10,
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              background: "var(--bg-main)",
-            }}
-          >
-            <button
-              className={`ghost-nav-btn ${tab === "devices" ? "active" : ""}`}
-              style={{
-                background: tab === "devices" ? "rgba(92,107,249,0.16)" : "transparent",
-                fontWeight: tab === "devices" ? 600 : 400,
-              }}
-              onClick={() => setTab("devices")}
-            >
-              <Laptop size={15} /> 设备与 Hub
-            </button>
-            <button
-              className={`ghost-nav-btn ${tab === "appearance" ? "active" : ""}`}
-              style={{
-                background: tab === "appearance" ? "rgba(92,107,249,0.16)" : "transparent",
-                fontWeight: tab === "appearance" ? 600 : 400,
-              }}
-              onClick={() => setTab("appearance")}
-            >
-              <Palette size={15} /> 外观与字体
-            </button>
-            <button
-              className={`ghost-nav-btn ${tab === "updates" ? "active" : ""}`}
-              style={{
-                background: tab === "updates" ? "rgba(92,107,249,0.16)" : "transparent",
-                fontWeight: tab === "updates" ? 600 : 400,
-              }}
-              onClick={() => setTab("updates")}
-            >
-              <Sparkles size={15} /> 版本更新
-            </button>
+          <div className="settings-nav">
+            {(
+              [
+                ["devices", <Laptop size={15} key="i" />, "设备与 Hub"],
+                ["appearance", <Palette size={15} key="i" />, "外观与字体"],
+                ["updates", <Sparkles size={15} key="i" />, "版本更新"],
+              ] as Array<[SettingsTab, React.ReactNode, string]>
+            ).map(([id, icon, label]) => (
+              <button
+                key={id}
+                className={`ghost-nav-btn ${tab === id ? "active" : ""}`}
+                onClick={() => setTab(id)}
+              >
+                {icon} {label}
+              </button>
+            ))}
           </div>
 
           {/* Right Settings Content */}
-          <div style={{ flex: 1, overflowY: "auto", padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="settings-content">
             {tab === "devices" && (
               <>
                 <div
@@ -320,101 +287,198 @@ export function SettingsModal({
 
             {tab === "appearance" && (
               <>
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>深色 / 浅色模式</div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    {(
-                      [
-                        ["system", "跟随系统"],
-                        ["dark", "深色"],
-                        ["light", "浅色"],
-                      ] as Array<[ColorMode, string]>
-                    ).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        className={`btn ${appearance.colorMode === mode ? "btn-primary" : ""}`}
-                        onClick={() => onChangeAppearance({ ...appearance, colorMode: mode })}
+                <section className="settings-section">
+                  <div className="settings-section-title">主题</div>
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <div className="settings-row-label">颜色模式</div>
+                      <div className="segmented">
+                        {(
+                          [
+                            ["system", "跟随系统"],
+                            ["dark", "深色"],
+                            ["light", "浅色"],
+                          ] as Array<[ColorMode, string]>
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            className={appearance.colorMode === mode ? "on" : ""}
+                            onClick={() => onChangeAppearance({ ...appearance, colorMode: mode })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="settings-row">
+                      <div className="settings-row-label">代码块与 Diff 主题</div>
+                      <select
+                        className="settings-select"
+                        value={appearance.editorTheme}
+                        onChange={(e) =>
+                          onChangeAppearance({ ...appearance, editorTheme: e.target.value as EditorTheme })
+                        }
                       >
-                        {label}
-                      </button>
-                    ))}
+                        <option value="midnight">Midnight</option>
+                        <option value="monokai">Monokai</option>
+                        <option value="onedark">One Dark</option>
+                        <option value="github-light">GitHub Light</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
+                </section>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>代码块与 Diff 编辑器主题</div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {(
-                      [
-                        ["midnight", "Midnight"],
-                        ["monokai", "Monokai"],
-                        ["onedark", "One Dark"],
-                        ["github-light", "GitHub Light"],
-                      ] as Array<[EditorTheme, string]>
-                    ).map(([theme, label]) => (
-                      <button
-                        key={theme}
-                        className={`btn ${appearance.editorTheme === theme ? "btn-primary" : ""}`}
-                        onClick={() => onChangeAppearance({ ...appearance, editorTheme: theme })}
+                <section className="settings-section">
+                  <div className="settings-section-title">字体</div>
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <div>
+                        <div className="settings-row-label">界面字体</div>
+                        <div className="settings-row-hint">列出本机已安装的字体，也可输入任意字体名</div>
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
+                        <select
+                          className="settings-select"
+                          value={
+                            appearance.fontFamily
+                              ? appearance.fontFamily
+                              : `preset:${appearance.fontStyle}`
+                          }
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v.startsWith("preset:")) {
+                              onChangeAppearance({
+                                ...appearance,
+                                fontFamily: "",
+                                fontStyle: v.slice(7) as FontStyle,
+                              });
+                            } else {
+                              onChangeAppearance({ ...appearance, fontFamily: v });
+                            }
+                          }}
+                        >
+                          <option value="preset:system">系统默认 (SF Pro / 苹方)</option>
+                          <option value="preset:serif">衬线体 (Serif)</option>
+                          <option value="preset:mono">等宽 (Monospace)</option>
+                          {appearance.fontFamily && !fonts.sans.some((f) => f.family === appearance.fontFamily) && (
+                            <option value={appearance.fontFamily}>自定义：{appearance.fontFamily}</option>
+                          )}
+                          <optgroup label="本机字体">
+                            {fonts.sans.map((f) => (
+                              <option key={f.family} value={f.family}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                        <input
+                          className="settings-input"
+                          placeholder="自定义字体名，如 LXGW WenKai"
+                          value={customSans}
+                          onChange={(e) => setCustomSans(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && customSans.trim()) {
+                              onChangeAppearance({ ...appearance, fontFamily: `"${customSans.trim()}"` });
+                              setCustomSans("");
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="settings-row">
+                      <div>
+                        <div className="settings-row-label">代码字体</div>
+                        <div className="settings-row-hint">用于代码块、Diff、终端输出</div>
+                      </div>
+                      <select
+                        className="settings-select"
+                        value={appearance.monoFamily || ""}
+                        onChange={(e) => onChangeAppearance({ ...appearance, monoFamily: e.target.value })}
                       >
-                        {label}
-                      </button>
-                    ))}
+                        <option value="">系统默认 (SF Mono / Menlo)</option>
+                        {fonts.mono.map((f) => (
+                          <option key={f.family} value={f.family}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="settings-row">
+                      <div className="settings-row-label">字号 ({appearance.fontSize}px)</div>
+                      <div className="segmented">
+                        {[
+                          [12.5, "小"],
+                          [13.5, "标准"],
+                          [15, "大"],
+                          [16.5, "超大"],
+                        ].map(([size, label]) => (
+                          <button
+                            key={size}
+                            className={appearance.fontSize === size ? "on" : ""}
+                            onClick={() => onChangeAppearance({ ...appearance, fontSize: size as number })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                </section>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>字体样式</div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    {(
-                      [
-                        ["system", "系统默认 (SF Pro)"],
-                        ["serif", "衬线体 (Serif)"],
-                        ["mono", "等宽编程体 (Monospace)"],
-                      ] as Array<[FontStyle, string]>
-                    ).map(([font, label]) => (
-                      <button
-                        key={font}
-                        className={`btn ${appearance.fontStyle === font ? "btn-primary" : ""}`}
-                        onClick={() => onChangeAppearance({ ...appearance, fontStyle: font })}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                <section className="settings-section">
+                  <div className="settings-section-title">界面缩放</div>
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <div>
+                        <div className="settings-row-label">缩放 {Math.round(zoom * 100)}%</div>
+                        <div className="settings-row-hint">
+                          快捷键 <span className="kbd">⌘ +</span> <span className="kbd">⌘ −</span>{" "}
+                          <span className="kbd">⌘ 0</span>（Windows 为 Ctrl）
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                        <button
+                          className="btn"
+                          onClick={() => onChangeAppearance({ ...appearance, zoom: clampZoom(zoom - ZOOM_STEP) })}
+                        >
+                          −
+                        </button>
+                        <input
+                          type="range"
+                          className="settings-slider"
+                          min={ZOOM_MIN}
+                          max={ZOOM_MAX}
+                          step={ZOOM_STEP}
+                          value={zoom}
+                          onChange={(e) =>
+                            onChangeAppearance({ ...appearance, zoom: clampZoom(Number(e.target.value)) })
+                          }
+                        />
+                        <button
+                          className="btn"
+                          onClick={() => onChangeAppearance({ ...appearance, zoom: clampZoom(zoom + ZOOM_STEP) })}
+                        >
+                          +
+                        </button>
+                        <button className="btn" onClick={() => onChangeAppearance({ ...appearance, zoom: 1 })}>
+                          重置
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                </section>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>
-                    字体大小 ({appearance.fontSize}px)
+                <section className="settings-section">
+                  <div className="settings-section-title">预览</div>
+                  <div className="settings-preview">
+                    <div>Agentote 统一管理你的 Claude / Codex / Antigravity 会话。The quick brown fox 0123456789</div>
+                    <div className="code">
+                      <div style={{ color: "var(--text-secondary)" }}>// 编辑器主题预览</div>
+                      <div>const agent = "Agentote";</div>
+                      <div style={{ color: "var(--success)" }}>+ console.log("Ready on macOS & Windows");</div>
+                    </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    {[12.5, 13.5, 15, 16.5].map((size) => (
-                      <button
-                        key={size}
-                        className={`btn ${appearance.fontSize === size ? "btn-primary" : ""}`}
-                        onClick={() => onChangeAppearance({ ...appearance, fontSize: size })}
-                      >
-                        {size === 12.5 ? "小" : size === 13.5 ? "标准" : size === 15 ? "大" : "超大"} ({size})
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    background: "var(--bg-code)",
-                    border: "1px solid var(--border-subtle)",
-                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>// 编辑器主题预览</div>
-                  <div>const agent = "Agentote";</div>
-                  <div style={{ color: "var(--success)" }}>+ console.log("Ready on macOS & Windows");</div>
-                </div>
+                </section>
               </>
             )}
 

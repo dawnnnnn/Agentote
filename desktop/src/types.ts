@@ -135,6 +135,12 @@ export interface AppearanceSettings {
   editorTheme: EditorTheme;
   fontStyle: FontStyle;
   fontSize: number;
+  /** 自定义界面字体（CSS font-family），为空则使用 fontStyle 预设 */
+  fontFamily?: string;
+  /** 自定义代码/等宽字体 */
+  monoFamily?: string;
+  /** 界面缩放（Cmd/Ctrl +/-），1 = 100% */
+  zoom?: number;
 }
 
 export type TimelineEntry =
