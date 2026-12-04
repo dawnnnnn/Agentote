@@ -331,26 +331,68 @@ export function renderQrSvg(text: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${rects.join("")}</g></svg>`;
 }
 
-export function detectBestHubUrl(port: number): string {
-  if (process.env.AGENTOTE_PUBLIC_URL) {
-    return process.env.AGENTOTE_PUBLIC_URL.replace(/\/$/, "");
-  }
-  const nets = networkInterfaces();
-  let tailscaleIp: string | null = null;
-  let lanIp: string | null = null;
+const VIRTUAL_IFACE_RE = /^(utun|tun|tap|wg|ppp|bridge|awdl|llw|docker|veth|lo)/i;
 
-  for (const [, addrs] of Object.entries(nets)) {
+export function isClashFakeIp(ip: string): boolean {
+  return ip.startsWith("198.18.") || ip.startsWith("198.19.");
+}
+
+export function isTailscaleIp(ip: string): boolean {
+  const parts = ip.split(".");
+  if (parts.length !== 4 || parts[0] !== "100") return false;
+  const second = Number(parts[1]);
+  return second >= 64 && second <= 127;
+}
+
+export function isPrivateLanIp(ip: string): boolean {
+  if (ip.startsWith("192.168.") || ip.startsWith("10.")) return true;
+  if (ip.startsWith("172.")) {
+    const second = Number(ip.split(".")[1]);
+    return second >= 16 && second <= 31;
+  }
+  return false;
+}
+
+export function pickBestIpFromInterfaces(
+  nets: ReturnType<typeof networkInterfaces>
+): string {
+  let tailscaleIp: string | null = null;
+  let primaryLanIp: string | null = null;
+  let fallbackLanIp: string | null = null;
+
+  for (const [iface, addrs] of Object.entries(nets)) {
+    const isVirtual = VIRTUAL_IFACE_RE.test(iface);
+    const isPrimaryEn = /^en\d+$/i.test(iface);
+
     for (const addr of addrs || []) {
       if (addr.family !== "IPv4" || addr.internal) continue;
-      if (addr.address.startsWith("100.")) {
-        tailscaleIp = addr.address;
-      } else if (!lanIp) {
-        lanIp = addr.address;
+      const ip = addr.address;
+      if (isClashFakeIp(ip) || ip.startsWith("169.254.")) continue;
+
+      if (isTailscaleIp(ip)) {
+        if (!tailscaleIp) tailscaleIp = ip;
+        continue;
+      }
+
+      if (isVirtual) continue;
+
+      if (isPrimaryEn && isPrivateLanIp(ip) && !primaryLanIp) {
+        primaryLanIp = ip;
+      } else if (!fallbackLanIp) {
+        fallbackLanIp = ip;
       }
     }
   }
 
-  const host = tailscaleIp || lanIp || "127.0.0.1";
+  return tailscaleIp || primaryLanIp || fallbackLanIp || "127.0.0.1";
+}
+
+export function detectBestHubUrl(port: number, publicUrlOverride?: string): string {
+  const override = publicUrlOverride || process.env.AGENTOTE_PUBLIC_URL;
+  if (override) {
+    return override.replace(/\/$/, "");
+  }
+  const host = pickBestIpFromInterfaces(networkInterfaces());
   return `http://${host}:${port}`;
 }
 

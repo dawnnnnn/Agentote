@@ -20,6 +20,7 @@ export interface HubConfig {
   antigravityCsrfToken?: string;
   geminiApiKey?: string;
   barkUrl?: string;
+  tunnelMode?: "cloudflared";
   workspaceRoots: string[];
 }
 
@@ -60,6 +61,11 @@ export function loadConfig(): HubConfig {
   const venvPython = join(home, ".agentote", "venv", "bin", "python");
   const defaultAgyPython = existsSync(venvPython) ? venvPython : "python3";
 
+  const hasTunnelFlag =
+    process.argv.includes("--tunnel") ||
+    process.argv.includes("--tunnel=cloudflared") ||
+    process.env.AGENTOTE_TUNNEL === "cloudflared";
+
   return {
     host: process.env.AGENTOTE_HOST || "0.0.0.0",
     port: Number(process.env.AGENTOTE_PORT || 8787),
@@ -81,6 +87,7 @@ export function loadConfig(): HubConfig {
     antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN,
     geminiApiKey: process.env.GEMINI_API_KEY || persisted.geminiApiKey,
     barkUrl: process.env.AGENTOTE_BARK_URL || persisted.barkUrl,
+    tunnelMode: hasTunnelFlag ? "cloudflared" : undefined,
     workspaceRoots: (persisted.workspaceRoots || []).filter(
       (dir) => dir !== home && existsSync(dir)
     ),

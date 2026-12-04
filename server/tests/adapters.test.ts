@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { parseClaudeStreamLine } from "../src/adapters/claude";
 import { parseCodexFrame } from "../src/adapters/codex";
 import { parseAntigravityTranscriptLine } from "../src/adapters/antigravity";
-import { buildPairingUri, encodeQrMatrix, renderQrSvg, renderQrTerminal } from "../src/services/qr";
+import {
+  buildPairingUri,
+  encodeQrMatrix,
+  pickBestIpFromInterfaces,
+  renderQrSvg,
+  renderQrTerminal,
+} from "../src/services/qr";
 
 describe("ClaudeCodeAdapter stream-json parser", () => {
   test("parses system init", () => {
@@ -209,5 +215,21 @@ describe("QR pairing encoder", () => {
     const svg = renderQrSvg(uri);
     expect(svg.startsWith("<svg ")).toBe(true);
     expect(svg.includes("<rect ")).toBe(true);
+  });
+
+  test("skips Clash TUN / Fake-IP interfaces and picks real LAN or Tailscale IP", () => {
+    const picked = pickBestIpFromInterfaces({
+      utun4: [{ address: "198.18.0.1", netmask: "255.255.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "198.18.0.1/16" }],
+      bridge0: [{ address: "192.168.64.1", netmask: "255.255.255.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "192.168.64.1/24" }],
+      en0: [{ address: "192.168.1.42", netmask: "255.255.255.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "192.168.1.42/24" }],
+    });
+    expect(picked).toBe("192.168.1.42");
+
+    const withTailscale = pickBestIpFromInterfaces({
+      utun4: [{ address: "198.18.0.1", netmask: "255.255.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "198.18.0.1/16" }],
+      en0: [{ address: "192.168.1.42", netmask: "255.255.255.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "192.168.1.42/24" }],
+      utun6: [{ address: "100.88.12.34", netmask: "255.255.255.255", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "100.88.12.34/32" }],
+    });
+    expect(withTailscale).toBe("100.88.12.34");
   });
 });
