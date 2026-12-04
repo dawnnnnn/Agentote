@@ -68,6 +68,15 @@ export function createServer(config: HubConfig, hub: AgentHub) {
         return jsonResponse(await hub.getHealth());
       }
 
+      if (url.pathname === "/pair-info" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || isAuthorized(req, url, config.token))) {
+        const hubUrl = detectBestHubUrl(srv.port ?? config.port);
+        return jsonResponse({
+          hubUrl,
+          token: config.token,
+          pairingUri: buildPairingUri(hubUrl, config.token),
+        });
+      }
+
       if (url.pathname === "/pair" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || isAuthorized(req, url, config.token))) {
         const hubUrl = detectBestHubUrl(srv.port ?? config.port);
         const uri = buildPairingUri(hubUrl, config.token);
