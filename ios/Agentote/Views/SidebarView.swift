@@ -272,9 +272,7 @@ private struct SidebarSessionRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 10) {
-                Image(systemName: session.agent.symbolName)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(DeckTheme.color(for: session.agent))
+                AgentIconView(agent: session.agent, size: 16)
                     .frame(width: 20, alignment: .center)
 
                 Text(session.title)
