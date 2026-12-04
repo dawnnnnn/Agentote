@@ -135,6 +135,7 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly cursors = new Map<string, SyncCursor>();
   private readonly sdkWorkers = new Map<string, SdkWorkerState>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private sdkAvailable = false;
 
   constructor(
     private readonly config: HubConfig,
@@ -143,6 +144,10 @@ export class AntigravityAdapter implements AgentAdapter {
 
   private workerScriptPath(): string {
     return resolve(dirname(import.meta.path), "../../scripts/agy_sdk_worker.py");
+  }
+
+  private get canResumeNatively(): boolean {
+    return this.sdkAvailable && Boolean(this.config.geminiApiKey);
   }
 
   private async isSdkInstalled(): Promise<{ ok: boolean; version?: string }> {
@@ -164,6 +169,8 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async start(): Promise<void> {
+    const sdk = await this.isSdkInstalled();
+    this.sdkAvailable = sdk.ok;
     await this.syncBrainDirectory();
     this.pollTimer = setInterval(() => {
       void this.syncBrainDirectory();
@@ -358,6 +365,7 @@ export class AntigravityAdapter implements AgentAdapter {
       cwd: session.cwd,
       model: session.model,
       conversationId: session.externalId,
+      appDataDir: dirname(this.config.antigravityBrainDir),
     });
     proc.stdin.write(`${initFrame}\n`);
     void proc.stdin.flush();
@@ -586,7 +594,7 @@ export class AntigravityAdapter implements AgentAdapter {
         cwd: this.config.workspaceRoots[0] || process.cwd(),
         model,
         status,
-        readOnly: true,
+        readOnly: !this.canResumeNatively,
         lastMessagePreview: preview,
         changedFilesCount: 0,
         createdAt: firstTs,

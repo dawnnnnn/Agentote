@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from google.antigravity import Agent, CapabilitiesConfig, LocalAgentConfig
+from google.antigravity.types import SessionContinuationMode
 
 
 def emit(event_type: str, **payload: Any) -> None:
@@ -79,12 +80,17 @@ async def main() -> None:
     cwd = init_msg.get("cwd") or "."
     model = init_msg.get("model") or None
     conv_id = init_msg.get("conversationId") or None
+    app_data_dir = init_msg.get("appDataDir") or None
 
     config = LocalAgentConfig(
         workspaces=[cwd],
         capabilities=CapabilitiesConfig(),
         model=model,
         conversation_id=conv_id,
+        session_continuation_mode=(
+            SessionContinuationMode.CREATE_OR_RESUME if conv_id else None
+        ),
+        app_data_dir=app_data_dir,
     )
 
     active_task: asyncio.Task[None] | None = None
