@@ -1,5 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
+import type { Subprocess } from "bun";
 import type { HubConfig } from "../config";
 import type {
   AdapterHealth,
@@ -10,6 +12,7 @@ import type {
   HubEventType,
   SessionSummary,
 } from "../protocol/types";
+import { getGitBranch, getWorkspaceDiff } from "../services/git";
 import type { AdapterCallbacks, AgentAdapter } from "./base";
 
 export interface ParsedAntigravityEvent {
@@ -122,15 +125,43 @@ interface SyncCursor {
   mtimeMs: number;
 }
 
+interface SdkWorkerState {
+  proc: Subprocess<"pipe", "pipe", "pipe">;
+  cwd: string;
+}
+
 export class AntigravityAdapter implements AgentAdapter {
   readonly kind = "antigravity" as const;
   private readonly cursors = new Map<string, SyncCursor>();
+  private readonly sdkWorkers = new Map<string, SdkWorkerState>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly config: HubConfig,
     private readonly callbacks: AdapterCallbacks
   ) {}
+
+  private workerScriptPath(): string {
+    return resolve(dirname(import.meta.path), "../../scripts/agy_sdk_worker.py");
+  }
+
+  private async isSdkInstalled(): Promise<{ ok: boolean; version?: string }> {
+    try {
+      const proc = Bun.spawn(
+        [
+          this.config.agyPythonBin,
+          "-c",
+          "import importlib.metadata; print(importlib.metadata.version('google-antigravity'))",
+        ],
+        { stdout: "pipe", stderr: "pipe" }
+      );
+      const out = (await new Response(proc.stdout).text()).trim();
+      const code = await proc.exited;
+      return { ok: code === 0, version: out || undefined };
+    } catch {
+      return { ok: false };
+    }
+  }
 
   async start(): Promise<void> {
     await this.syncBrainDirectory();
@@ -144,34 +175,78 @@ export class AntigravityAdapter implements AgentAdapter {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    for (const [, state] of this.sdkWorkers) {
+      try {
+        state.proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    this.sdkWorkers.clear();
   }
 
   async health(): Promise<AdapterHealth> {
     const hasBrainDir = existsSync(this.config.antigravityBrainDir);
+    const sdk = await this.isSdkInstalled();
     const hasLs = Boolean(
       this.config.antigravityLsAddress && this.config.antigravityCsrfToken
     );
 
     const modes: string[] = [];
+    if (sdk.ok) modes.push("python-sdk (interactive)");
     if (hasBrainDir) modes.push("desktop-transcript-sync");
     if (hasLs) modes.push("conversation-service");
 
     return {
       kind: "antigravity",
-      available: hasBrainDir || hasLs,
+      available: sdk.ok || hasBrainDir || hasLs,
       mode: modes.join(" + ") || "unavailable",
-      detail: hasLs
-        ? `LS at ${this.config.antigravityLsAddress}`
+      version: sdk.version ? `sdk ${sdk.version}` : undefined,
+      detail: sdk.ok
+        ? `Python SDK ready (${this.config.agyPythonBin})`
         : hasBrainDir
           ? `Watching ${this.config.antigravityBrainDir}`
-          : "Antigravity brain dir not found",
+          : "Antigravity not configured",
     };
   }
 
   async createSession(input: CreateSessionInput): Promise<SessionSummary> {
+    const sdk = await this.isSdkInstalled();
+    if (sdk.ok) {
+      const now = new Date().toISOString();
+      const externalId = randomUUID();
+      const id = `agy_sdk_${externalId}`;
+      const branch = await getGitBranch(input.cwd);
+      const title =
+        input.title?.trim() ||
+        (input.prompt ? input.prompt.slice(0, 48) : "Antigravity SDK Session");
+
+      const session = this.callbacks.upsertSession({
+        id,
+        externalId,
+        agent: "antigravity",
+        title,
+        cwd: input.cwd,
+        branch,
+        model: input.model,
+        status: input.prompt ? "running" : "idle",
+        readOnly: false,
+        lastMessagePreview: input.prompt?.slice(0, 120),
+        changedFilesCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      this.ensureSdkWorker(session);
+      if (input.prompt?.trim()) {
+        await this.sendMessage(session, input.prompt.trim());
+      }
+      return session;
+    }
+
     if (!this.config.antigravityLsAddress || !this.config.antigravityCsrfToken) {
       throw new Error(
-        "Creating new Antigravity sessions remotely requires ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN (or installing the agy CLI / google-antigravity SDK)."
+        "Creating new interactive Antigravity sessions requires `google-antigravity` Python SDK (or ANTIGRAVITY_LS_ADDRESS + ANTIGRAVITY_CSRF_TOKEN)."
       );
     }
 
@@ -222,10 +297,23 @@ export class AntigravityAdapter implements AgentAdapter {
     });
   }
 
-  async sendMessage(_session: SessionSummary, _text: string): Promise<void> {
-    throw new Error(
-      "Existing desktop Antigravity sessions are currently read-only live mirrors. Start a new Antigravity task or install the google-antigravity Python SDK / agy CLI for multi-turn remote input."
-    );
+  async sendMessage(session: SessionSummary, text: string): Promise<void> {
+    if (session.readOnly) {
+      throw new Error(
+        "Desktop Antigravity mirror sessions are read-only. Use Take Over or start a new Antigravity SDK session."
+      );
+    }
+
+    const worker = this.ensureSdkWorker(session);
+    this.callbacks.emitEvent(session.id, "message.user", { text });
+    this.callbacks.updateSession(session.id, {
+      status: "running",
+      lastMessagePreview: text.slice(0, 120),
+    });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "running" });
+
+    worker.proc.stdin.write(`${JSON.stringify({ type: "chat", text })}\n`);
+    await worker.proc.stdin.flush();
   }
 
   async respondApproval(
@@ -233,11 +321,141 @@ export class AntigravityAdapter implements AgentAdapter {
     _approval: ApprovalRequest,
     _decision: ApprovalDecision
   ): Promise<void> {
-    throw new Error("Desktop Antigravity approvals must be confirmed on the Mac desktop.");
+    throw new Error("Antigravity SDK sessions run autonomously without host approval prompts.");
   }
 
-  async cancel(_session: SessionSummary): Promise<void> {
-    // No-op for read-only desktop mirror
+  async cancel(session: SessionSummary): Promise<void> {
+    const worker = this.sdkWorkers.get(session.id);
+    if (!worker) return;
+    worker.proc.stdin.write(`${JSON.stringify({ type: "cancel" })}\n`);
+    await worker.proc.stdin.flush();
+    this.callbacks.updateSession(session.id, { status: "idle" });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "idle" });
+  }
+
+  private ensureSdkWorker(session: SessionSummary): SdkWorkerState {
+    const existing = this.sdkWorkers.get(session.id);
+    if (existing && existing.proc.exitCode === null) {
+      return existing;
+    }
+
+    const proc = Bun.spawn([this.config.agyPythonBin, this.workerScriptPath()], {
+      cwd: session.cwd,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const state: SdkWorkerState = { proc, cwd: session.cwd };
+    this.sdkWorkers.set(session.id, state);
+
+    const initFrame = JSON.stringify({
+      type: "init",
+      cwd: session.cwd,
+      model: session.model,
+      conversationId: session.externalId,
+    });
+    proc.stdin.write(`${initFrame}\n`);
+    void proc.stdin.flush();
+
+    void this.pumpWorkerStdout(session.id, state);
+    void this.pumpWorkerStderr(session.id, state);
+
+    proc.exited.then((code) => {
+      if (this.sdkWorkers.get(session.id) === state) {
+        this.sdkWorkers.delete(session.id);
+      }
+      if (code !== 0 && code !== null) {
+        this.callbacks.updateSession(session.id, { status: "error" });
+        this.callbacks.emitEvent(session.id, "error", {
+          message: `Antigravity SDK worker exited with code ${code}`,
+        });
+      }
+    });
+
+    return state;
+  }
+
+  private async pumpWorkerStdout(sessionId: string, state: SdkWorkerState): Promise<void> {
+    const reader = state.proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let nlIdx = buffer.indexOf("\n");
+        while (nlIdx !== -1) {
+          const line = buffer.slice(0, nlIdx).trim();
+          buffer = buffer.slice(nlIdx + 1);
+          if (line) this.handleWorkerLine(sessionId, state, line);
+          nlIdx = buffer.indexOf("\n");
+        }
+      }
+    } catch {
+      // ignore close
+    }
+  }
+
+  private async pumpWorkerStderr(sessionId: string, state: SdkWorkerState): Promise<void> {
+    const reader = state.proc.stderr.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const text = decoder.decode(value, { stream: true }).trim();
+        if (text) {
+          console.warn(`[AgySDK:${sessionId}] ${text}`);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private handleWorkerLine(sessionId: string, state: SdkWorkerState, line: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const evType = String(msg.type || "");
+    if (evType === "ready") return;
+
+    if (evType === "message.delta") {
+      this.callbacks.emitEvent(sessionId, "message.delta", { text: msg.text });
+    } else if (evType === "thinking.delta") {
+      this.callbacks.emitEvent(sessionId, "thinking.delta", { text: msg.text });
+    } else if (evType === "tool.call") {
+      this.callbacks.emitEvent(sessionId, "tool.call", {
+        toolUseId: msg.toolUseId,
+        name: msg.name,
+        input: msg.input ?? {},
+        status: msg.status ?? "done",
+      });
+    } else if (evType === "message.done") {
+      const text = String(msg.text || "");
+      this.callbacks.updateSession(sessionId, {
+        lastMessagePreview: text.slice(0, 140),
+      });
+      this.callbacks.emitEvent(sessionId, "message.done", { text });
+    } else if (evType === "error") {
+      this.callbacks.emitEvent(sessionId, "error", { message: String(msg.message || "SDK error") });
+    } else if (evType === "result") {
+      const isError = Boolean(msg.isError);
+      const status = isError ? "error" : "completed";
+      this.callbacks.updateSession(sessionId, { status });
+      this.callbacks.emitEvent(sessionId, "session.status", { status });
+      void getWorkspaceDiff(state.cwd).then((diff) => {
+        this.callbacks.updateSession(sessionId, { changedFilesCount: diff.files.length });
+      });
+    }
   }
 
   async getArtifacts(session: SessionSummary): Promise<ArtifactItem[]> {

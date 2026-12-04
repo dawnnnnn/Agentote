@@ -12,6 +12,7 @@ export interface HubConfig {
   claudeBin: string;
   codexBin: string;
   agyBin: string;
+  agyPythonBin: string;
   antigravityBrainDir: string;
   antigravityLsAddress?: string;
   antigravityCsrfToken?: string;
@@ -52,6 +53,8 @@ export function loadConfig(): HubConfig {
   const defaultClaude = existsSync(join(home, ".local", "bin", "claude"))
     ? join(home, ".local", "bin", "claude")
     : "claude";
+  const venvPython = join(home, ".agentote", "venv", "bin", "python");
+  const defaultAgyPython = existsSync(venvPython) ? venvPython : "python3";
 
   return {
     host: process.env.AGENTOTE_HOST || "0.0.0.0",
@@ -62,6 +65,7 @@ export function loadConfig(): HubConfig {
     claudeBin: process.env.CLAUDE_BIN || defaultClaude,
     codexBin: process.env.CODEX_BIN || "codex",
     agyBin: process.env.AGY_BIN || "agy",
+    agyPythonBin: process.env.AGY_PYTHON_BIN || defaultAgyPython,
     antigravityBrainDir:
       process.env.ANTIGRAVITY_BRAIN_DIR ||
       join(home, ".gemini", "antigravity", "brain"),

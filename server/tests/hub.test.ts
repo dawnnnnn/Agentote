@@ -62,6 +62,7 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
       claudeBin: "/nonexistent/claude",
       codexBin: "/nonexistent/codex",
       agyBin: "/nonexistent/agy",
+      agyPythonBin: "/nonexistent/python",
       antigravityBrainDir: brainDir,
       workspaceRoots: [root],
     };
