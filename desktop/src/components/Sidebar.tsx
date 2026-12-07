@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   Folder,
   FolderOpen,
+  PanelLeftClose,
   Plus,
   RefreshCw,
   Settings,
@@ -10,6 +11,18 @@ import {
 } from "lucide-react";
 import type { ConnectedMobileClient, SessionSummary, WorkspaceOption } from "../types";
 import { AgentIcon } from "./AgentIcon";
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  if (diffSec < 60) return `${diffSec}s`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h`;
+  const day = Math.floor(hr / 24);
+  return `${day}d`;
+}
 
 interface ProjectGroup {
   cwd: string;
@@ -31,6 +44,7 @@ interface SidebarProps {
   onOpenPairPhone: () => void;
   onOpenSettings: () => void;
   onRefresh: () => void;
+  onCollapse?: () => void;
 }
 
 export function Sidebar({
@@ -47,6 +61,7 @@ export function Sidebar({
   onOpenPairPhone,
   onOpenSettings,
   onRefresh,
+  onCollapse,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
@@ -86,7 +101,17 @@ export function Sidebar({
   return (
     <aside className="sidebar" style={{ width }}>
       <div className="drag-region" data-tauri-drag-region />
-      <div className="brand-title">Agentote</div>
+      <div className="brand-title">
+        <div className="brand-title-left">
+          <span className="brand-dot" />
+          <span>Agentote</span>
+        </div>
+        {onCollapse && (
+          <button className="icon-btn" onClick={onCollapse} title="折叠侧边栏">
+            <PanelLeftClose size={16} />
+          </button>
+        )}
+      </div>
 
       <div className="sidebar-actions">
         <button className="pill-btn" onClick={() => onNewSession()}>
@@ -108,31 +133,38 @@ export function Sidebar({
       <div className="sidebar-scroll">
         <div className="section-header">
           <span>设备</span>
-          <button className="icon-btn" onClick={onRefresh} title="刷新/重连">
-            <RefreshCw size={12} />
-          </button>
+          <div style={{ display: "flex", gap: 2 }}>
+            <button className="icon-btn" onClick={onRefresh} title="刷新/重连">
+              <RefreshCw size={12} />
+            </button>
+            <button className="icon-btn" onClick={onOpenPairPhone} title="添加/连接手机">
+              <Plus size={14} color="var(--accent)" />
+            </button>
+          </div>
         </div>
 
-        <div className="device-row">
+        <button className="device-row active" onClick={onOpenSettings}>
           <span
             className="status-dot"
             style={{ background: isConnected ? "var(--success)" : "var(--warning)" }}
           />
           <span className="truncate">{deviceName} (本机)</span>
-        </div>
+        </button>
 
         {mobileClients.map((client, idx) => (
-          <div className="device-row" key={`${client.name}-${idx}`}>
+          <button className="device-row" key={`${client.name}-${idx}`} onClick={onOpenPairPhone}>
             <span className="status-dot" style={{ background: "var(--success)" }} />
             <span className="truncate">{client.name} (已连接)</span>
-          </div>
+          </button>
         ))}
 
-        <div className="section-header" style={{ marginTop: 14 }}>
-          <span>项目</span>
-          <button className="icon-btn" onClick={() => onNewSession()} title="新建会话">
-            <Plus size={14} />
-          </button>
+        <div className="sidebar-divider" />
+
+        <div className="section-header">
+          <span>项目与会话</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", fontVariantNumeric: "tabular-nums" }}>
+            {sessions.length}
+          </span>
         </div>
 
         {groups.length === 0 ? (
@@ -192,7 +224,7 @@ export function Sidebar({
                           className={`session-item ${s.id === selectedSessionId ? "active" : ""}`}
                           onClick={() => onSelectSession(s.id)}
                         >
-                          <AgentIcon agent={s.agent} size={13} />
+                          <AgentIcon agent={s.agent} size={14} />
                           <span className="truncate" style={{ flex: 1 }}>
                             {s.title}
                           </span>
@@ -208,6 +240,16 @@ export function Sidebar({
                               style={{ background: "var(--agy)" }}
                             />
                           )}
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: "var(--text-muted)",
+                              fontVariantNumeric: "tabular-nums",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {formatRelativeTime(s.updatedAt)}
+                          </span>
                         </button>
                       ))
                     )}

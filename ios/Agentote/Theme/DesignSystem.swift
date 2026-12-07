@@ -1,15 +1,50 @@
 import SwiftUI
+import UIKit
 
 enum DeckTheme {
-    static let accent = Color(red: 0.36, green: 0.42, blue: 0.98)
-    static let claudeColor = Color(red: 0.89, green: 0.47, blue: 0.25)
-    static let antigravityColor = Color(red: 0.32, green: 0.56, blue: 0.99)
-    static let codexColor = Color.primary
+    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        })
+    }
 
-    static let attention = Color(red: 0.96, green: 0.62, blue: 0.14)
-    static let running = Color(red: 0.32, green: 0.56, blue: 0.99)
-    static let success = Color(red: 0.18, green: 0.75, blue: 0.48)
-    static let danger = Color(red: 0.92, green: 0.30, blue: 0.32)
+    static let accent = adaptive(
+        light: UIColor(red: 0x62 / 255.0, green: 0x50 / 255.0, blue: 0x8C / 255.0, alpha: 1),
+        dark: UIColor(red: 0xD1 / 255.0, green: 0xBC / 255.0, blue: 0xFF / 255.0, alpha: 1)
+    )
+    static let onAccent = adaptive(
+        light: .white,
+        dark: UIColor(red: 0x37 / 255.0, green: 0x25 / 255.0, blue: 0x5F / 255.0, alpha: 1)
+    )
+    static let primaryContainer = adaptive(
+        light: UIColor(red: 0xEA / 255.0, green: 0xDD / 255.0, blue: 0xFF / 255.0, alpha: 1),
+        dark: UIColor(red: 0x4E / 255.0, green: 0x3C / 255.0, blue: 0x77 / 255.0, alpha: 1)
+    )
+    static let onPrimaryContainer = adaptive(
+        light: UIColor(red: 0x22 / 255.0, green: 0x0E / 255.0, blue: 0x49 / 255.0, alpha: 1),
+        dark: UIColor(red: 0xEA / 255.0, green: 0xDD / 255.0, blue: 0xFF / 255.0, alpha: 1)
+    )
+    static let surface = adaptive(
+        light: .white,
+        dark: UIColor(red: 0x14 / 255.0, green: 0x13 / 255.0, blue: 0x17 / 255.0, alpha: 1)
+    )
+    static let surfaceContainer = adaptive(
+        light: UIColor(red: 0xF5 / 255.0, green: 0xF2 / 255.0, blue: 0xF8 / 255.0, alpha: 1),
+        dark: UIColor(red: 0x21 / 255.0, green: 0x1F / 255.0, blue: 0x23 / 255.0, alpha: 1)
+    )
+    static let outlineVariant = adaptive(
+        light: UIColor(red: 0xCB / 255.0, green: 0xC4 / 255.0, blue: 0xD0 / 255.0, alpha: 1),
+        dark: UIColor(red: 0x49 / 255.0, green: 0x45 / 255.0, blue: 0x4F / 255.0, alpha: 1)
+    )
+
+    static let claudeColor = Color(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0)
+    static let antigravityColor = Color(red: 0x7B / 255.0, green: 0x68 / 255.0, blue: 0xA6 / 255.0)
+    static let codexColor = Color(red: 0x10 / 255.0, green: 0xA3 / 255.0, blue: 0x7F / 255.0)
+
+    static let attention = Color(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0)
+    static let running = Color(red: 0x7B / 255.0, green: 0x68 / 255.0, blue: 0xA6 / 255.0)
+    static let success = Color(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0)
+    static let danger = Color(red: 0xEB / 255.0, green: 0x4D / 255.0, blue: 0x52 / 255.0)
 
     static func color(for agent: AgentKind) -> Color {
         switch agent {

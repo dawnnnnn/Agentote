@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { FileCode2, Folder, RefreshCw, Terminal, X } from "lucide-react";
+import { marked } from "marked";
+import { FileCode2, Folder, RefreshCw, Sparkles, Terminal, X } from "lucide-react";
 import type { HubApi } from "../api";
 import type {
   ArtifactItem,
@@ -30,8 +31,7 @@ export function InspectorPane({
 }: InspectorPaneProps) {
   return (
     <aside className="inspector-pane" style={{ width }}>
-      <div className="drag-region" data-tauri-drag-region />
-      <div className="inspector-tabs">
+      <div className="inspector-tabs" data-tauri-drag-region style={{ padding: "11px 14px" }}>
         <button
           className={`inspector-tab ${activeTab === "diff" ? "active" : ""}`}
           onClick={() => onChangeTab("diff")}
@@ -225,7 +225,9 @@ function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary })
 
 function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
   const [res, setRes] = useState<FileBrowserResult | null>(null);
+  const [rawMode, setRawMode] = useState(false);
   const load = (p: string) => {
+    setRawMode(false);
     void api.files(sessionId, p).then(setRes);
   };
   useEffect(() => load(""), [sessionId]);
@@ -236,6 +238,8 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
     parts.pop();
     load(parts.join("/"));
   };
+
+  const isMarkdown = Boolean(res?.currentPath && /\.md$/i.test(res.currentPath));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
@@ -254,11 +258,16 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
             上级
           </button>
         )}
-        <span className="truncate" style={{ color: "var(--text-secondary)", fontFamily: "monospace" }}>
+        <span className="truncate" style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", flex: 1 }}>
           /{res?.currentPath || ""}
         </span>
+        {isMarkdown && res?.fileContent && (
+          <button className="btn" onClick={() => setRawMode((v) => !v)}>
+            {rawMode ? "阅读视图" : "源码"}
+          </button>
+        )}
       </div>
-      <div style={{ flex: 1, overflow: "auto", padding: 10 }}>
+      <div style={{ flex: 1, overflow: "auto", padding: 14 }}>
         {res?.entries ? (
           res.entries.map((entry) => (
             <button
@@ -273,14 +282,20 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
               </span>
             </button>
           ))
+        ) : isMarkdown && !rawMode && res?.fileContent ? (
+          <div
+            className="markdown-prose"
+            dangerouslySetInnerHTML={{ __html: marked.parse(res.fileContent) as string }}
+          />
         ) : (
           <pre
             style={{
               margin: 0,
-              fontSize: 12,
-              lineHeight: 1.55,
+              fontSize: 12.5,
+              lineHeight: 1.6,
               whiteSpace: "pre-wrap",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              overflowWrap: "anywhere",
+              fontFamily: "var(--font-mono)",
             }}
           >
             {res?.isBinary ? "二进制文件" : res?.fileContent || "加载中…"}
@@ -321,10 +336,10 @@ function TerminalSubView({ api, sessionId }: { api: HubApi; sessionId: string })
       <div style={{ flex: 1, overflow: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
         {history.map((h, idx) => (
           <div key={idx} style={{ background: "var(--bg-card)", padding: 10, borderRadius: 8, fontSize: 12 }}>
-            <div style={{ fontFamily: "monospace", fontWeight: 600 }}>$ {h.command}</div>
-            {h.stdout && <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{h.stdout}</pre>}
+            <div style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>$ {h.command}</div>
+            {h.stdout && <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)" }}>{h.stdout}</pre>}
             {h.stderr && (
-              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--danger)" }}>
+              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--danger)", fontFamily: "var(--font-mono)" }}>
                 {h.stderr}
               </pre>
             )}
@@ -359,6 +374,7 @@ function TerminalSubView({ api, sessionId }: { api: HubApi; sessionId: string })
 function ArtifactsSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
   const [items, setItems] = useState<ArtifactItem[]>([]);
   const [selected, setSelected] = useState<ArtifactItem | null>(null);
+  const [rawMode, setRawMode] = useState(false);
 
   useEffect(() => {
     void api.artifacts(sessionId).then((r) => {
@@ -373,21 +389,52 @@ function ArtifactsSubView({ api, sessionId }: { api: HubApi; sessionId: string }
 
   return (
     <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-      <div style={{ width: 160, overflowY: "auto", borderRight: "1px solid var(--border-subtle)", padding: 8 }}>
+      <div style={{ width: 165, overflowY: "auto", borderRight: "1px solid var(--border-subtle)", padding: 8 }}>
         {items.map((a) => (
           <button
             key={a.path}
             className={`session-item ${a.path === selected?.path ? "active" : ""}`}
-            style={{ paddingLeft: 8 }}
+            style={{ paddingLeft: 10 }}
             onClick={() => setSelected(a)}
           >
+            <Sparkles size={12} color="var(--accent)" />
             <span className="truncate">{a.name}</span>
           </button>
         ))}
       </div>
-      <pre style={{ flex: 1, margin: 0, padding: 14, overflow: "auto", fontSize: 12.5, whiteSpace: "pre-wrap" }}>
-        {selected?.content || ""}
-      </pre>
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        {selected && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "8px 14px",
+              borderBottom: "1px solid var(--border-subtle)",
+              fontSize: 12,
+            }}
+          >
+            <span className="truncate" style={{ fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>
+              {selected.name}
+            </span>
+            <button className="btn" onClick={() => setRawMode((v) => !v)}>
+              {rawMode ? "阅读视图" : "源码"}
+            </button>
+          </div>
+        )}
+        <div style={{ flex: 1, overflow: "auto", padding: 18 }}>
+          {rawMode ? (
+            <pre style={{ margin: 0, fontSize: 12.5, lineHeight: 1.6, whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)" }}>
+              {selected?.content || ""}
+            </pre>
+          ) : (
+            <div
+              className="markdown-prose"
+              dangerouslySetInnerHTML={{ __html: marked.parse(selected?.content || "") as string }}
+            />
+          )}
+        </div>
+      </div>
     </div>
   );
 }

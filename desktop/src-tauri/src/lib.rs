@@ -280,6 +280,29 @@ fn stop_local_hub(state: State<'_, HubState>) -> HubLocalInfo {
     get_hub_local_info(state)
 }
 
+#[tauri::command]
+fn list_system_fonts() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = Command::new("osascript")
+            .args([
+                "-l",
+                "JavaScript",
+                "-e",
+                "ObjC.import('AppKit'); JSON.stringify(ObjC.deepUnwrap($.NSFontManager.sharedFontManager.availableFontFamilies));",
+            ])
+            .output()
+        {
+            if out.status.success() {
+                if let Ok(list) = serde_json::from_slice::<Vec<String>>(&out.stdout) {
+                    return list;
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -288,6 +311,7 @@ pub fn run() {
             get_hub_local_info,
             start_local_hub,
             stop_local_hub,
+            list_system_fonts,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

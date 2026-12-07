@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Laptop, Palette, RefreshCw, Sparkles } from "lucide-react";
 import type { HubApi } from "../api";
-import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts } from "../fonts";
+import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts, loadAllSystemFonts } from "../fonts";
 import type {
   AppearanceSettings,
   ColorMode,
@@ -53,8 +53,12 @@ export function SettingsModal({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [customSans, setCustomSans] = useState("");
-  const fonts = useMemo(() => detectFonts(), []);
+  const [fonts, setFonts] = useState(() => detectFonts());
   const zoom = appearance.zoom ?? 1;
+
+  useEffect(() => {
+    void loadAllSystemFonts().then(setFonts);
+  }, []);
 
   useEffect(() => {
     if (isConnected) {

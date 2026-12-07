@@ -25,6 +25,43 @@ struct SidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    // Quick Actions
+                    VStack(spacing: 8) {
+                        Button {
+                            onNewSession(nil)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "plus")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("New Session")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                            }
+                            .foregroundStyle(DeckTheme.onPrimaryContainer)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(DeckTheme.primaryContainer, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            onOpenSettings()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "iphone")
+                                    .font(.subheadline.weight(.medium))
+                                Text("Pair device")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+
                     // Devices section
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Devices")
@@ -64,21 +101,6 @@ struct SidebarView: View {
                                 }
                             }
                             .padding(.horizontal, 20)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            onOpenSettings()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "plus")
-                                    .font(.body.weight(.medium))
-                                Text("Pair device")
-                                    .font(.body.weight(.medium))
-                            }
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 6)
                         }
                         .buttonStyle(.plain)
                     }

@@ -203,48 +203,62 @@ struct SessionDetailView: View {
                         }
                     } label: {
                         Image(systemName: dictation.isRecording ? "waveform.circle.fill" : "mic.circle.fill")
-                            .font(.title2)
+                            .font(.title3)
                             .foregroundStyle(dictation.isRecording ? DeckTheme.danger : .secondary)
                     }
 
                     TextField(
-                        dictation.isRecording ? "Listening…" : "Message \(session.agent.shortName)…",
+                        dictation.isRecording ? "Listening…" : "输入指令、@引用文件或 / 快捷命令…",
                         text: $draft,
                         axis: .vertical
                     )
-                        .lineLimit(1...5)
-                        .textFieldStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                    .lineLimit(1...5)
+                    .textFieldStyle(.plain)
+                    .padding(.vertical, 6)
 
                     if session.status == .running {
                         Button {
                             Task { await store.cancelSession(sessionId: session.id) }
                         } label: {
-                            Image(systemName: "stop.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(DeckTheme.danger)
+                            Image(systemName: "stop.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .background(DeckTheme.danger, in: Circle())
                         }
                     } else {
+                        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button {
                             let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !text.isEmpty else { return }
                             draft = ""
                             Task { await store.sendMessage(sessionId: session.id, text: text) }
                         } label: {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.title2)
+                            Image(systemName: "arrow.up")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(isEmpty ? Color.secondary : DeckTheme.onAccent)
+                                .frame(width: 32, height: 32)
+                                .background(
+                                    isEmpty ? DeckTheme.outlineVariant.opacity(0.35) : DeckTheme.accent,
+                                    in: Circle()
+                                )
                         }
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(isEmpty)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(.bar)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(DeckTheme.outlineVariant.opacity(0.5), lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(DeckTheme.surface)
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -353,16 +367,36 @@ private struct TimelineRowView: View {
                 Spacer(minLength: 44)
                 Text(text)
                     .font(.body)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(DeckTheme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(DeckTheme.onPrimaryContainer)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .background(
+                        DeckTheme.primaryContainer.opacity(0.88),
+                        in: UnevenRoundedRectangle(
+                            topLeadingRadius: 20,
+                            bottomLeadingRadius: 20,
+                            bottomTrailingRadius: 6,
+                            topTrailingRadius: 20,
+                            style: .continuous
+                        )
+                    )
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 20,
+                            bottomLeadingRadius: 20,
+                            bottomTrailingRadius: 6,
+                            topTrailingRadius: 20,
+                            style: .continuous
+                        )
+                        .strokeBorder(DeckTheme.accent.opacity(0.18), lineWidth: 0.75)
+                    )
             }
 
         case .assistantMessage(let text, let isStreaming):
             VStack(alignment: .leading, spacing: 6) {
                 Text(LocalizedStringKey(text))
                     .font(.body)
+                    .lineSpacing(3)
                     .textSelection(.enabled)
                 if isStreaming {
                     ProgressView()
@@ -370,8 +404,7 @@ private struct TimelineRowView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.vertical, 4)
 
         case .thinking(let text):
             DisclosureGroup(isExpanded: $isExpanded) {

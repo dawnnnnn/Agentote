@@ -4,11 +4,14 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
+  Columns2,
   Copy,
   Eye,
   GitBranch,
   Hand,
+  PanelLeftOpen,
   PanelRight,
+  Sparkles,
   Square,
   Wrench,
 } from "lucide-react";
@@ -37,6 +40,8 @@ interface SessionViewProps {
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   onCancel: () => Promise<void>;
   onTakeOver: (targetAgent: AgentKind, contextPrompt: string) => Promise<void>;
+  sidebarCollapsed?: boolean;
+  onExpandSidebar?: () => void;
 }
 
 type RenderBlock =
@@ -54,6 +59,8 @@ export function SessionView({
   onRespondApproval,
   onCancel,
   onTakeOver,
+  sidebarCollapsed,
+  onExpandSidebar,
 }: SessionViewProps) {
   const [draft, setDraft] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -63,13 +70,15 @@ export function SessionView({
   const [takingOver, setTakingOver] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.inspectorWidth"));
-    return Number.isFinite(saved) && saved >= 300 && saved <= 760 ? saved : 460;
+    const maxW = Math.max(1000, Math.floor(window.innerWidth * 0.72));
+    return Number.isFinite(saved) && saved >= 300 && saved <= maxW ? saved : 460;
   });
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const resizeInspector = (dx: number) => {
     setInspectorWidth((w) => {
-      const next = Math.max(300, Math.min(760, w - dx));
+      const maxW = Math.max(1000, Math.floor(window.innerWidth * 0.72));
+      const next = Math.max(300, Math.min(maxW, w - dx));
       localStorage.setItem("agentote.inspectorWidth", String(next));
       return next;
     });
@@ -144,31 +153,31 @@ export function SessionView({
       <div className="workbench-body">
         {/* Center Conversation Column */}
         <div className="chat-column">
-          <div className="drag-region" data-tauri-drag-region />
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "6px 18px 12px",
-              borderBottom: "1px solid var(--border-subtle)",
-            }}
-          >
-            <span style={{ fontWeight: 600, fontSize: 13.5 }} className="truncate">
+          <div className="session-header-bar" data-tauri-drag-region>
+            {sidebarCollapsed && onExpandSidebar && (
+              <button className="icon-btn" onClick={onExpandSidebar} title="展开侧边栏">
+                <PanelLeftOpen size={16} />
+              </button>
+            )}
+            <span style={{ fontWeight: 600, fontSize: 15 }} className="truncate">
               {session.title}
             </span>
-            <span style={{ color: "var(--text-muted)" }}>·</span>
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                fontSize: 12,
-                color: agentColor(session.agent),
-              }}
-            >
+            <span className="device-agent-pill">
+              <span
+                className="status-dot"
+                style={{
+                  background:
+                    session.status === "error"
+                      ? "var(--danger)"
+                      : session.status === "waiting_approval"
+                        ? "var(--warning)"
+                        : "var(--success)",
+                }}
+              />
               <AgentIcon agent={session.agent} size={13} />
-              {deviceName} · {agentLabel(session.agent)}
+              <span>
+                {deviceName} / {agentLabel(session.agent)}
+              </span>
             </span>
             {session.branch && (
               <span
@@ -186,23 +195,23 @@ export function SessionView({
             )}
             <div style={{ flex: 1 }} />
             <button
-              className="btn"
+              className="reader-toggle-btn"
               onClick={() => setShowInspector((v) => !v)}
-              title="切换右侧变更/文件/终端面板"
+              title={showInspector ? "隐藏右侧阅读面板" : "显示右侧阅读面板"}
             >
-              <PanelRight size={13} />
-              {showInspector ? "收起面板" : "变更与文件"}
+              <Columns2 size={17} />
             </button>
           </div>
 
-          <div style={{ flex: 1, overflowY: "auto", padding: "18px 24px" }}>
+          <div style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
             <div
               style={{
-                maxWidth: 740,
+                maxWidth: 720,
+                width: "100%",
                 margin: "0 auto",
                 display: "flex",
                 flexDirection: "column",
-                gap: 14,
+                gap: 20,
               }}
             >
               {blocks.map((block) => {
@@ -216,39 +225,41 @@ export function SessionView({
                       : `执行了 ${block.tools.length} 次工具调用`;
 
                   return (
-                    <div key={block.id} className="tool-summary-card">
+                    <div key={block.id} style={{ padding: "2px 0" }}>
                       <button
                         onClick={() => setExpanded((p) => ({ ...p, [block.id]: !p[block.id] }))}
                         style={{
-                          display: "flex",
+                          display: "inline-flex",
                           alignItems: "center",
-                          gap: 8,
-                          width: "100%",
+                          gap: 6,
+                          maxWidth: "100%",
                           background: "none",
                           border: "none",
-                          color: "var(--text-secondary)",
+                          color: hasError
+                            ? "var(--danger)"
+                            : hasRunning
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
                           cursor: "pointer",
                           padding: 0,
-                          fontSize: 12.5,
+                          fontSize: 12,
+                          fontWeight: 500,
+                          lineHeight: "16px",
+                          letterSpacing: "0.2px",
                         }}
                       >
-                        <ChevronRight
-                          size={13}
-                          style={{ transform: open ? "rotate(90deg)" : "none", transition: "0.15s" }}
-                        />
-                        <Wrench
-                          size={13}
-                          color={
-                            hasError
-                              ? "var(--danger)"
-                              : hasRunning
-                                ? "var(--agy)"
-                                : "var(--text-secondary)"
-                          }
-                        />
-                        <span className="truncate" style={{ flex: 1, textAlign: "left" }}>
+                        <Wrench size={13} style={{ flexShrink: 0 }} />
+                        <span className="truncate" style={{ textAlign: "left" }}>
                           {summaryText}
                         </span>
+                        <ChevronRight
+                          size={12}
+                          style={{
+                            flexShrink: 0,
+                            transform: open ? "rotate(90deg)" : "none",
+                            transition: "0.15s",
+                          }}
+                        />
                       </button>
 
                       {open && (
@@ -257,10 +268,11 @@ export function SessionView({
                             <div
                               key={t.id}
                               style={{
-                                background: "rgba(0,0,0,0.28)",
-                                borderRadius: 8,
+                                background: "var(--bg-code)",
+                                border: "1px solid var(--border-subtle)",
+                                borderRadius: 10,
                                 padding: "8px 10px",
-                                fontFamily: "monospace",
+                                fontFamily: "var(--font-mono)",
                                 fontSize: 11.5,
                               }}
                             >
@@ -288,18 +300,22 @@ export function SessionView({
                 const entry = block.entry;
                 if (entry.kind === "user") {
                   return (
-                    <div key={entry.id} style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <div key={entry.id} style={{ display: "flex", justifyContent: "flex-end", minWidth: 0 }}>
                       <div
                         style={{
-                          background: "var(--bg-elevated)",
-                          border: "1px solid var(--border-subtle)",
-                          color: "var(--text-primary)",
-                          padding: "10px 14px",
-                          borderRadius: 14,
+                          background: "var(--primary-container)",
+                          border: "1px solid color-mix(in srgb, var(--accent) 22%, transparent)",
+                          color: "var(--on-primary-container)",
+                          padding: "11px 16px",
+                          borderRadius: "18px 18px 6px 18px",
                           maxWidth: "78%",
+                          minWidth: 0,
                           fontSize: "var(--font-size-base)",
                           lineHeight: 1.55,
                           whiteSpace: "pre-wrap",
+                          overflowWrap: "anywhere",
+                          wordBreak: "break-word",
+                          boxShadow: "0 2px 10px rgba(0, 0, 0, 0.08)",
                         }}
                       >
                         {entry.text}
@@ -313,10 +329,24 @@ export function SessionView({
                   return (
                     <div key={entry.id} style={{ padding: "2px 0" }}>
                       <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          marginBottom: 8,
+                          fontSize: 12,
+                          fontWeight: 500,
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <Sparkles size={14} color="var(--accent)" />
+                        <span>{agentLabel(session.agent)}</span>
+                      </div>
+                      <div
                         className="markdown-prose"
                         dangerouslySetInnerHTML={{ __html: html }}
                       />
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
                         {entry.isStreaming && (
                           <span style={{ fontSize: 11.5, color: "var(--agy)" }}>生成中…</span>
                         )}
@@ -325,7 +355,7 @@ export function SessionView({
                           title="复制回复"
                           onClick={() => void navigator.clipboard.writeText(entry.text)}
                         >
-                          <Copy size={12} />
+                          <Copy size={13} />
                         </button>
                       </div>
                     </div>
@@ -335,29 +365,46 @@ export function SessionView({
                 if (entry.kind === "thinking") {
                   const open = Boolean(expanded[entry.id]);
                   return (
-                    <div key={entry.id} className="tool-summary-card">
+                    <div key={entry.id} style={{ padding: "2px 0" }}>
                       <button
                         onClick={() => setExpanded((p) => ({ ...p, [entry.id]: !p[entry.id] }))}
                         style={{
-                          display: "flex",
+                          display: "inline-flex",
                           alignItems: "center",
                           gap: 6,
                           background: "none",
                           border: "none",
-                          color: "var(--text-secondary)",
+                          color: "var(--text-muted)",
                           cursor: "pointer",
                           padding: 0,
                           fontSize: 12,
+                          fontWeight: 500,
+                          lineHeight: "16px",
+                          letterSpacing: "0.2px",
                         }}
                       >
+                        <Sparkles size={13} style={{ flexShrink: 0 }} />
+                        <span>思考过程</span>
                         <ChevronRight
-                          size={13}
-                          style={{ transform: open ? "rotate(90deg)" : "none", transition: "0.15s" }}
+                          size={12}
+                          style={{
+                            flexShrink: 0,
+                            transform: open ? "rotate(90deg)" : "none",
+                            transition: "0.15s",
+                          }}
                         />
-                        思考过程
                       </button>
                       {open && (
-                        <div style={{ marginTop: 8, whiteSpace: "pre-wrap", fontSize: 12, color: "var(--text-secondary)" }}>
+                        <div
+                          style={{
+                            marginTop: 6,
+                            paddingLeft: 19,
+                            whiteSpace: "pre-wrap",
+                            fontSize: 12,
+                            lineHeight: 1.55,
+                            color: "var(--text-muted)",
+                          }}
+                        >
                           {entry.text}
                         </div>
                       )}
@@ -482,55 +529,69 @@ export function SessionView({
               </button>
 
               {session.readOnly ? (
-                <div
-                  className="composer-box"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                    padding: "12px 16px",
-                    fontSize: 12.5,
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <Eye size={14} color="var(--agy)" />
-                  <span className="truncate">
-                    Antigravity 只读镜像 · 可一键接管为可交互会话
-                  </span>
-                  <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-                    <button
-                      className="btn"
-                      onClick={() => {
-                        setShowInspector(true);
-                        setInspectorTab("artifacts");
+                <div className="composer-box" style={{ maxWidth: 720, margin: "0 auto", padding: "12px 16px" }}>
+                  <textarea
+                    className="composer-textarea"
+                    disabled
+                    style={{ minHeight: 42, maxHeight: 130, cursor: "not-allowed", opacity: 0.72 }}
+                    placeholder="当前为桌面端只读镜像，禁止直接输入，请点击下方「接管」继续对话…"
+                    value=""
+                  />
+                  <div className="composer-toolbar" style={{ marginTop: 6 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-secondary)", flexShrink: 0 }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span className="status-dot" style={{ background: "var(--warning)" }} />
+                        <span>只读镜像</span>
+                      </span>
+                      <span style={{ color: "var(--text-muted)" }}>{session.model || "Default"}</span>
+                    </div>
+                    <div
+                      style={{
+                        marginLeft: "auto",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        flexWrap: "wrap",
+                        gap: 8,
                       }}
                     >
-                      查看产物
-                    </button>
-                    <select
-                      className="inline-select"
-                      value={takeOverAgent}
-                      onChange={(e) => setTakeOverAgent(e.target.value as AgentKind)}
-                    >
-                      <option value="claude">Claude</option>
-                      <option value="codex">Codex</option>
-                      <option value="antigravity">Antigravity</option>
-                    </select>
-                    <button
-                      className="btn btn-primary"
-                      disabled={takingOver}
-                      onClick={() => void handleTakeOver()}
-                    >
-                      {takingOver ? "接管中…" : "接管对话"}
-                    </button>
+                      <button
+                        className="stitch-pill-btn"
+                        onClick={() => {
+                          setShowInspector(true);
+                          setInspectorTab("artifacts");
+                        }}
+                      >
+                        <Eye size={13} color="var(--accent)" />
+                        <span>查看产物</span>
+                      </button>
+                      <select
+                        className="inline-select"
+                        value={takeOverAgent}
+                        onChange={(e) => setTakeOverAgent(e.target.value as AgentKind)}
+                        title="选择接管 Agent"
+                      >
+                        <option value="claude">Claude</option>
+                        <option value="codex">Codex</option>
+                        <option value="antigravity">Antigravity</option>
+                      </select>
+                      <button
+                        className="stitch-pill-btn"
+                        disabled={takingOver}
+                        onClick={() => void handleTakeOver()}
+                      >
+                        <span className="status-dot" style={{ background: "var(--accent)" }} />
+                        <span>{takingOver ? "接管中…" : "接管"}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : (
-                <div className="composer-box" style={{ padding: "10px 14px" }}>
+                <div className="composer-box" style={{ maxWidth: 720, margin: "0 auto", padding: "12px 16px" }}>
                   <textarea
                     className="composer-textarea"
                     style={{ minHeight: 42, maxHeight: 130 }}
-                    placeholder={`继续指令，向 ${agentLabel(session.agent)} 发送消息…`}
+                    placeholder="输入指令、@引用文件或 / 快捷命令…"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -540,10 +601,14 @@ export function SessionView({
                       }
                     }}
                   />
-                  <div className="composer-toolbar" style={{ marginTop: 4 }}>
-                    <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                      {session.model || "Default"} · Enter 发送，Shift+Enter 换行
-                    </span>
+                  <div className="composer-toolbar" style={{ marginTop: 6 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12, color: "var(--text-secondary)" }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span className="status-dot" style={{ background: "var(--success)" }} />
+                        <span>权限已同步</span>
+                      </span>
+                      <span style={{ color: "var(--text-muted)" }}>{session.model || "Default"}</span>
+                    </div>
                     {session.status === "running" ? (
                       <button className="btn btn-danger" onClick={() => void onCancel()}>
                         <Square size={12} /> 中断
@@ -553,8 +618,9 @@ export function SessionView({
                         className="submit-circle"
                         disabled={!draft.trim()}
                         onClick={() => void send()}
+                        title="发送消息"
                       >
-                        <ArrowUp size={15} />
+                        <ArrowUp size={16} />
                       </button>
                     )}
                   </div>

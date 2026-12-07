@@ -44,6 +44,7 @@ export function App() {
 
   const [modal, setModal] = useState<null | "pair" | "settings">(null);
   const [mobileClients, setMobileClients] = useState<ConnectedMobileClient[]>([]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.sidebarWidth"));
     return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 268;
@@ -381,28 +382,33 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar
-        width={sidebarWidth}
-        deviceName={deviceName}
-        isConnected={isConnected}
-        mobileClients={mobileClients}
-        username={localInfo?.username || "user"}
-        sessions={sessions}
-        workspaces={workspaces}
-        selectedSessionId={selectedSessionId}
-        onSelectSession={(sid) => void openSession(sid)}
-        onNewSession={(projectCwd) => {
-          if (projectCwd) setCwd(projectCwd);
-          setSelectedSessionId(null);
-        }}
-        onOpenPairPhone={() => setModal("pair")}
-        onOpenSettings={() => {
-          void getHubLocalInfo().then(setLocalInfo);
-          setModal("settings");
-        }}
-        onRefresh={() => void connectHub()}
-      />
-      <SplitResizer onDragDelta={resizeSidebar} />
+      {!sidebarCollapsed && (
+        <>
+          <Sidebar
+            width={sidebarWidth}
+            deviceName={deviceName}
+            isConnected={isConnected}
+            mobileClients={mobileClients}
+            username={localInfo?.username || "user"}
+            sessions={sessions}
+            workspaces={workspaces}
+            selectedSessionId={selectedSessionId}
+            onSelectSession={(sid) => void openSession(sid)}
+            onNewSession={(projectCwd) => {
+              if (projectCwd) setCwd(projectCwd);
+              setSelectedSessionId(null);
+            }}
+            onOpenPairPhone={() => setModal("pair")}
+            onOpenSettings={() => {
+              void getHubLocalInfo().then(setLocalInfo);
+              setModal("settings");
+            }}
+            onRefresh={() => void connectHub()}
+            onCollapse={() => setSidebarCollapsed(true)}
+          />
+          <SplitResizer onDragDelta={resizeSidebar} />
+        </>
+      )}
 
       <main className="main-canvas">
         {selectedSession ? (
@@ -421,6 +427,8 @@ export function App() {
               api.respondApproval(selectedSession.id, aid, decision)
             }
             onCancel={() => api.cancelSession(selectedSession.id)}
+            sidebarCollapsed={sidebarCollapsed}
+            onExpandSidebar={() => setSidebarCollapsed(false)}
             onTakeOver={async (targetAgent, contextPrompt) => {
               const { session: created } = await api.createSession({
                 agent: targetAgent,

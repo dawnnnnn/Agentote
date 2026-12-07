@@ -29,6 +29,10 @@ export async function stopLocalHub(): Promise<HubLocalInfo> {
   return invoke<HubLocalInfo>("stop_local_hub");
 }
 
+export async function listSystemFonts(): Promise<string[]> {
+  return invoke<string[]>("list_system_fonts");
+}
+
 export async function pickWorkspaceDirectory(defaultPath?: string): Promise<string | null> {
   const res = await openDialog({
     directory: true,
