@@ -7,6 +7,9 @@ export interface HubConfig {
   host: string;
   port: number;
   token: string;
+  hubId: string;
+  hubSecret: string;
+  relayUrl?: string;
   dataDir: string;
   dbPath: string;
   claudeBin: string;
@@ -26,6 +29,9 @@ export interface HubConfig {
 
 interface PersistedConfig {
   token: string;
+  hubId?: string;
+  hubSecret?: string;
+  relayUrl?: string;
   barkUrl?: string;
   geminiApiKey?: string;
   workspaceRoots?: string[];
@@ -41,9 +47,23 @@ export function loadConfig(): HubConfig {
 
   if (existsSync(configPath)) {
     persisted = JSON.parse(readFileSync(configPath, "utf8")) as PersistedConfig;
+    let dirty = false;
+    if (!persisted.hubId) {
+      persisted.hubId = randomBytes(8).toString("hex");
+      dirty = true;
+    }
+    if (!persisted.hubSecret) {
+      persisted.hubSecret = randomBytes(24).toString("hex");
+      dirty = true;
+    }
+    if (dirty) {
+      writeFileSync(configPath, JSON.stringify(persisted, null, 2), { mode: 0o600 });
+    }
   } else {
     persisted = {
       token: randomBytes(24).toString("hex"),
+      hubId: randomBytes(8).toString("hex"),
+      hubSecret: randomBytes(24).toString("hex"),
       workspaceRoots: [
         join(home, "Mist", "labs"),
         join(home, "Projects"),
@@ -69,10 +89,24 @@ export function loadConfig(): HubConfig {
     process.argv.includes("--tunnel=cloudflared") ||
     process.env.AGENTOTE_TUNNEL === "cloudflared";
 
+  let cliRelayUrl: string | undefined;
+  const relayEq = process.argv.find((a) => a.startsWith("--relay="));
+  if (relayEq) {
+    cliRelayUrl = relayEq.slice("--relay=".length).trim() || undefined;
+  } else {
+    const relayIdx = process.argv.indexOf("--relay");
+    if (relayIdx >= 0 && process.argv[relayIdx + 1]) {
+      cliRelayUrl = process.argv[relayIdx + 1].trim() || undefined;
+    }
+  }
+
   return {
     host: process.env.AGENTOTE_HOST || "0.0.0.0",
     port: Number(process.env.AGENTOTE_PORT || 8787),
     token: process.env.AGENTOTE_TOKEN || persisted.token,
+    hubId: process.env.AGENTOTE_HUB_ID || persisted.hubId!,
+    hubSecret: process.env.AGENTOTE_HUB_SECRET || persisted.hubSecret!,
+    relayUrl: cliRelayUrl || process.env.AGENTOTE_RELAY_URL || persisted.relayUrl,
     dataDir,
     dbPath: process.env.AGENTOTE_DB_PATH || join(dataDir, "hub.sqlite"),
     claudeBin: process.env.CLAUDE_BIN || defaultClaude,
@@ -100,6 +134,7 @@ export function loadConfig(): HubConfig {
 export function savePersistedConfigPatch(patch: {
   geminiApiKey?: string;
   barkUrl?: string;
+  relayUrl?: string;
 }): void {
   const home = homedir();
   const dataDir = process.env.AGENTOTE_DATA_DIR || join(home, ".agentote");
@@ -113,6 +148,7 @@ export function savePersistedConfigPatch(patch: {
     ...existing,
     ...(patch.geminiApiKey !== undefined ? { geminiApiKey: patch.geminiApiKey || undefined } : {}),
     ...(patch.barkUrl !== undefined ? { barkUrl: patch.barkUrl || undefined } : {}),
+    ...(patch.relayUrl !== undefined ? { relayUrl: patch.relayUrl || undefined } : {}),
   };
   writeFileSync(configPath, JSON.stringify(updated, null, 2), { mode: 0o600 });
 }

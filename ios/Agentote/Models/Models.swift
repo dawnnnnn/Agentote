@@ -244,6 +244,14 @@ enum JSONValue: Codable, Hashable {
     }
 }
 
+struct HostProfile: Codable, Identifiable, Equatable {
+    let id: String
+    var name: String
+    var hubURL: String
+    var lanURL: String
+    var token: String
+}
+
 struct HubEvent: Codable, Identifiable {
     var id: Int { seq }
     let seq: Int

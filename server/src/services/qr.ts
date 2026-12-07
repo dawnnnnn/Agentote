@@ -387,15 +387,30 @@ export function pickBestIpFromInterfaces(
   return tailscaleIp || primaryLanIp || fallbackLanIp || "127.0.0.1";
 }
 
+export function detectLanHubUrl(port: number): string {
+  const host = pickBestIpFromInterfaces(networkInterfaces());
+  return `http://${host}:${port}`;
+}
+
 export function detectBestHubUrl(port: number, publicUrlOverride?: string): string {
   const override = publicUrlOverride || process.env.AGENTOTE_PUBLIC_URL;
   if (override) {
     return override.replace(/\/$/, "");
   }
-  const host = pickBestIpFromInterfaces(networkInterfaces());
-  return `http://${host}:${port}`;
+  return detectLanHubUrl(port);
 }
 
-export function buildPairingUri(hubUrl: string, token: string): string {
-  return `agentote://pair?url=${encodeURIComponent(hubUrl)}&token=${encodeURIComponent(token)}`;
+export function buildPairingUri(
+  hubUrl: string,
+  token: string,
+  extras?: { lanUrl?: string; hubId?: string }
+): string {
+  let uri = `agentote://pair?url=${encodeURIComponent(hubUrl)}&token=${encodeURIComponent(token)}`;
+  if (extras?.lanUrl && extras.lanUrl !== hubUrl) {
+    uri += `&lanUrl=${encodeURIComponent(extras.lanUrl)}`;
+  }
+  if (extras?.hubId) {
+    uri += `&hubId=${encodeURIComponent(extras.hubId)}`;
+  }
+  return uri;
 }

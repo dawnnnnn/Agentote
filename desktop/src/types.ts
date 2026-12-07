@@ -53,8 +53,19 @@ export interface HealthResponse {
 
 export interface PairInfoResponse {
   hubUrl: string;
+  lanUrl?: string;
+  hubId?: string;
   token: string;
   pairingUri: string;
+}
+
+export interface RelayStatusResponse {
+  enabled: boolean;
+  connected: boolean;
+  relayUrl: string | null;
+  publicUrl: string | null;
+  hubId: string;
+  error?: string | null;
 }
 
 export interface TunnelStatusResponse {
@@ -67,6 +78,14 @@ export interface TunnelStatusResponse {
 export interface ConnectedMobileClient {
   name: string;
   connectedAt: string;
+}
+
+export interface HostProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  token: string;
+  isLocal?: boolean;
 }
 
 export interface WorkspaceOption {

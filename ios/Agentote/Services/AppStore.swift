@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 @Observable
 @MainActor
@@ -8,11 +9,24 @@ final class AppStore {
     var hubURL: String {
         didSet { UserDefaults.standard.set(hubURL, forKey: "agentote.hubURL") }
     }
+    var lanURL: String {
+        didSet { UserDefaults.standard.set(lanURL, forKey: "agentote.lanURL") }
+    }
     var token: String {
         didSet { UserDefaults.standard.set(token, forKey: "agentote.token") }
     }
     var appLockEnabled: Bool {
         didSet { UserDefaults.standard.set(appLockEnabled, forKey: "agentote.appLock") }
+    }
+    var hosts: [HostProfile] {
+        didSet {
+            if let data = try? JSONEncoder().encode(hosts) {
+                UserDefaults.standard.set(data, forKey: "agentote.hosts")
+            }
+        }
+    }
+    var activeHostId: String {
+        didSet { UserDefaults.standard.set(activeHostId, forKey: "agentote.activeHostId") }
     }
 
     var isConnected = false
@@ -33,14 +47,37 @@ final class AppStore {
     private var client: HubClient
     private var reconnectTask: Task<Void, Never>?
     private let liveActivityManager = LiveActivityManager()
+    private let notificationCoordinator = ApprovalNotificationCoordinator()
 
     init() {
         let savedURL = UserDefaults.standard.string(forKey: "agentote.hubURL") ?? "http://127.0.0.1:8787"
+        let savedLanURL = UserDefaults.standard.string(forKey: "agentote.lanURL") ?? ""
         let savedToken = UserDefaults.standard.string(forKey: "agentote.token") ?? ""
         self.hubURL = savedURL
+        self.lanURL = savedLanURL
         self.token = savedToken
         self.appLockEnabled = UserDefaults.standard.bool(forKey: "agentote.appLock")
+
+        let initialHosts: [HostProfile]
+        if let data = UserDefaults.standard.data(forKey: "agentote.hosts"),
+           let decoded = try? JSONDecoder().decode([HostProfile].self, from: data),
+           !decoded.isEmpty {
+            initialHosts = decoded
+        } else if !savedToken.isEmpty {
+            initialHosts = [
+                HostProfile(id: savedURL, name: "Mac mini", hubURL: savedURL, lanURL: savedLanURL, token: savedToken)
+            ]
+        } else {
+            initialHosts = []
+        }
+        self.hosts = initialHosts
+        self.activeHostId = UserDefaults.standard.string(forKey: "agentote.activeHostId") ?? initialHosts.first?.id ?? ""
         self.client = HubClient(baseURLString: savedURL, token: savedToken)
+        self.notificationCoordinator.configure { [weak self] sid, aid, decision in
+            Task { @MainActor [weak self] in
+                await self?.respondApproval(sessionId: sid, approvalId: aid, decision: decision)
+            }
+        }
     }
 
     var selectedSession: SessionSummary? {
@@ -95,12 +132,33 @@ final class AppStore {
         }
     }
 
+    private func resolveBestBaseURL() async -> String {
+        let trimmedLan = lanURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedLan.isEmpty, trimmedLan != hubURL,
+              let url = URL(string: trimmedLan.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/health") else {
+            return hubURL
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 0.8
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                return trimmedLan
+            }
+        } catch {
+            // LAN unreachable; fall back to hubURL (Relay / public URL)
+        }
+        return hubURL
+    }
+
     func reconnect() async {
         reconnectTask?.cancel()
-        client = HubClient(baseURLString: hubURL, token: token)
         isConnecting = true
         connectionError = nil
         defer { isConnecting = false }
+
+        let targetURL = await resolveBestBaseURL()
+        client = HubClient(baseURLString: targetURL, token: token)
 
         do {
             let h = try await client.fetchHealth()
@@ -211,6 +269,10 @@ final class AppStore {
         try await client.execCommand(sessionId: sessionId, command: command)
     }
 
+    func makePtyWebSocket(sessionId: String) -> URLSessionWebSocketTask? {
+        client.makePtyWebSocketTask(sessionId: sessionId)
+    }
+
     // MARK: - WebSocket & Event Aggregation
 
     private func startWebSocket() {
@@ -249,8 +311,59 @@ final class AppStore {
 
     func applyPairing(_ payload: PairingPayload) async {
         hubURL = payload.url
+        lanURL = payload.lanUrl ?? ""
         token = payload.token
+        let hostId = payload.hubId ?? payload.url
+        let displayName = URL(string: payload.url)?.host ?? "Mac Hub"
+        let profile = HostProfile(
+            id: hostId,
+            name: displayName,
+            hubURL: payload.url,
+            lanURL: payload.lanUrl ?? "",
+            token: payload.token
+        )
+        if let idx = hosts.firstIndex(where: { $0.id == hostId || $0.hubURL == payload.url }) {
+            hosts[idx] = profile
+        } else {
+            hosts.append(profile)
+        }
+        activeHostId = hostId
         await reconnect()
+        if let name = health?.deviceName, !name.isEmpty,
+           let idx = hosts.firstIndex(where: { $0.id == hostId }) {
+            hosts[idx].name = name
+        }
+    }
+
+    func switchHost(_ host: HostProfile) async {
+        activeHostId = host.id
+        hubURL = host.hubURL
+        lanURL = host.lanURL
+        token = host.token
+        selectedSessionId = nil
+        sessions = []
+        workspaces = []
+        timelineBySession = [:]
+        pendingApprovalsBySession = [:]
+        lastSeqBySession = [:]
+        await reconnect()
+    }
+
+    func removeHost(_ hostId: String) async {
+        hosts.removeAll { $0.id == hostId }
+        if activeHostId == hostId {
+            if let first = hosts.first {
+                await switchHost(first)
+            } else {
+                activeHostId = ""
+                hubURL = "http://127.0.0.1:8787"
+                lanURL = ""
+                token = ""
+                isConnected = false
+                sessions = []
+                workspaces = []
+            }
+        }
     }
 
     func handleDeepLink(_ url: URL) async {
@@ -384,6 +497,12 @@ final class AppStore {
                 if let s = sessions.first(where: { $0.id == sid }) {
                     liveActivityManager.sync(session: s, currentStep: "\(toolName): \(summary)")
                 }
+                notificationCoordinator.scheduleApprovalNotification(
+                    sessionId: sid,
+                    approvalId: id,
+                    title: "\(toolName) 需要审批",
+                    body: summary
+                )
             }
 
         case "approval.resolved":
@@ -406,5 +525,62 @@ final class AppStore {
         }
 
         timelineBySession[sid] = items
+    }
+}
+
+private final class ApprovalNotificationCoordinator: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    private let categoryId = "AGENTOTE_APPROVAL"
+    private let allowActionId = "APPROVAL_ALLOW"
+    private let denyActionId = "APPROVAL_DENY"
+    private var handler: ((String, String, ApprovalDecision) -> Void)?
+
+    func configure(onDecision: @escaping (String, String, ApprovalDecision) -> Void) {
+        self.handler = onDecision
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+
+        let allow = UNNotificationAction(identifier: allowActionId, title: "Allow", options: [])
+        let deny = UNNotificationAction(identifier: denyActionId, title: "Deny", options: [.destructive])
+        let category = UNNotificationCategory(
+            identifier: categoryId,
+            actions: [allow, deny],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category])
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func scheduleApprovalNotification(sessionId: String, approvalId: String, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = categoryId
+        content.userInfo = ["sessionId": sessionId, "approvalId": approvalId]
+
+        let req = UNNotificationRequest(
+            identifier: "apr_\(approvalId)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let info = response.notification.request.content.userInfo
+        if let sid = info["sessionId"] as? String,
+           let aid = info["approvalId"] as? String {
+            if response.actionIdentifier == allowActionId {
+                handler?(sid, aid, .allow)
+            } else if response.actionIdentifier == denyActionId {
+                handler?(sid, aid, .deny)
+            }
+        }
+        completionHandler()
     }
 }

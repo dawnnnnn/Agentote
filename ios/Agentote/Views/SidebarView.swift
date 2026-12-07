@@ -69,40 +69,77 @@ struct SidebarView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 20)
 
-                        Button {
-                            onOpenSettings()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(store.isConnected ? DeckTheme.success : (store.isConnecting ? DeckTheme.attention : (store.token.isEmpty ? Color.secondary : DeckTheme.danger)))
-                                    .frame(width: 8, height: 8)
-                                Text(store.deviceDisplayName)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer()
-                                if store.isConnecting {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                } else if store.isConnected {
-                                    Text("Connected")
+                        if store.hosts.isEmpty {
+                            Button {
+                                onOpenSettings()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(store.isConnected ? DeckTheme.success : (store.isConnecting ? DeckTheme.attention : Color.secondary))
+                                        .frame(width: 8, height: 8)
+                                    Text(store.deviceDisplayName)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(store.isConnected ? "Connected" : "Offline")
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(DeckTheme.success)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(DeckTheme.success.opacity(0.14), in: Capsule())
-                                } else {
-                                    Text("Offline")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(store.token.isEmpty ? Color.secondary : DeckTheme.danger)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background((store.token.isEmpty ? Color.secondary : DeckTheme.danger).opacity(0.14), in: Capsule())
+                                        .foregroundStyle(store.isConnected ? DeckTheme.success : .secondary)
+                                }
+                                .padding(.horizontal, 20)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ForEach(store.hosts) { host in
+                                let isActive = host.id == store.activeHostId
+                                Button {
+                                    if isActive {
+                                        onOpenSettings()
+                                    } else {
+                                        Task { await store.switchHost(host) }
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Circle()
+                                            .fill(
+                                                isActive
+                                                    ? (store.isConnected ? DeckTheme.success : (store.isConnecting ? DeckTheme.attention : DeckTheme.danger))
+                                                    : Color.secondary.opacity(0.45)
+                                            )
+                                            .frame(width: 8, height: 8)
+                                        Text(isActive ? store.deviceDisplayName : host.name)
+                                            .font(.body.weight(isActive ? .semibold : .medium))
+                                            .foregroundStyle(isActive ? DeckTheme.onPrimaryContainer : .primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if isActive {
+                                            if store.isConnecting {
+                                                ProgressView().controlSize(.mini)
+                                            } else {
+                                                Text(store.isConnected ? "Connected" : "Offline")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(store.isConnected ? DeckTheme.success : DeckTheme.danger)
+                                            }
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        isActive ? DeckTheme.primaryContainer : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                                    .padding(.horizontal, 12)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        Task { await store.removeHost(host.id) }
+                                    } label: {
+                                        Label("Remove Host", systemImage: "trash")
+                                    }
                                 }
                             }
-                            .padding(.horizontal, 20)
                         }
-                        .buttonStyle(.plain)
                     }
 
                     // Projects section

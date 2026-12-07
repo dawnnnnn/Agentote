@@ -306,10 +306,61 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
   );
 }
 
+function stripAnsi(s: string): string {
+  return s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "");
+}
+
 function TerminalSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
+  const [ptyMode, setPtyMode] = useState(true);
+  const [ptyConnected, setPtyConnected] = useState(false);
+  const [ptyOutput, setPtyOutput] = useState("");
+  const [ptyInput, setPtyInput] = useState("");
+  const [ptyWs, setPtyWs] = useState<WebSocket | null>(null);
+
   const [cmd, setCmd] = useState("");
   const [history, setHistory] = useState<QuickExecResult[]>([]);
   const [running, setRunning] = useState(false);
+
+  const connectPty = () => {
+    ptyWs?.close();
+    const wsBase = api.baseUrl
+      .replace(/^https:\/\//i, "wss://")
+      .replace(/^http:\/\//i, "ws://");
+    const ws = new WebSocket(
+      `${wsBase}/ws/pty?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(api.token)}&cols=100&rows=28`
+    );
+    ws.onopen = () => setPtyConnected(true);
+    ws.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(String(evt.data)) as { type?: string; data?: string; code?: number };
+        if (msg.type === "output" && typeof msg.data === "string") {
+          setPtyOutput((prev) => (prev + stripAnsi(msg.data!)).slice(-24_000));
+        } else if (msg.type === "exit") {
+          setPtyOutput((prev) => prev + `\n[Process exited (${msg.code ?? 0})]\n`);
+          setPtyConnected(false);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    ws.onclose = () => setPtyConnected(false);
+    setPtyWs(ws);
+  };
+
+  useEffect(() => {
+    if (!ptyMode) return;
+    connectPty();
+    return () => {
+      ptyWs?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api.baseUrl, api.token, sessionId, ptyMode]);
+
+  const sendPtyLine = () => {
+    if (!ptyWs || ptyWs.readyState !== WebSocket.OPEN) return;
+    ptyWs.send(JSON.stringify({ type: "input", data: ptyInput + "\n" }));
+    setPtyInput("");
+  };
 
   const run = async (commandToRun?: string) => {
     const c = (commandToRun ?? cmd).trim();
@@ -326,47 +377,151 @@ function TerminalSubView({ api, sessionId }: { api: HubApi; sessionId: string })
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: "1px solid var(--border-subtle)" }}>
-        {["git status -sb", "git log -5 --oneline", "ls -la"].map((preset) => (
-          <button key={preset} className="btn" onClick={() => void run(preset)}>
-            {preset}
-          </button>
-        ))}
-      </div>
-      <div style={{ flex: 1, overflow: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-        {history.map((h, idx) => (
-          <div key={idx} style={{ background: "var(--bg-card)", padding: 10, borderRadius: 8, fontSize: 12 }}>
-            <div style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>$ {h.command}</div>
-            {h.stdout && <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)" }}>{h.stdout}</pre>}
-            {h.stderr && (
-              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--danger)", fontFamily: "var(--font-mono)" }}>
-                {h.stderr}
-              </pre>
-            )}
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "flex", gap: 8, padding: 10, borderTop: "1px solid var(--border-subtle)" }}>
-        <input
-          value={cmd}
-          onChange={(e) => setCmd(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void run()}
-          placeholder="输入命令在工作区执行…"
-          style={{
-            flex: 1,
-            padding: "7px 10px",
-            borderRadius: 8,
-            border: "1px solid var(--border-strong)",
-            background: "var(--bg-card)",
-            color: "var(--text-primary)",
-            fontFamily: "monospace",
-            fontSize: 12,
-          }}
-        />
-        <button className="btn btn-primary" disabled={running} onClick={() => void run()}>
-          运行
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "8px 12px",
+          borderBottom: "1px solid var(--border-subtle)",
+          flexWrap: "wrap",
+        }}
+      >
+        <button
+          className={`btn ${ptyMode ? "btn-primary" : ""}`}
+          onClick={() => setPtyMode(true)}
+        >
+          交互式 PTY
         </button>
+        <button
+          className={`btn ${!ptyMode ? "btn-primary" : ""}`}
+          onClick={() => setPtyMode(false)}
+        >
+          快捷命令
+        </button>
+
+        {ptyMode ? (
+          <>
+            <span
+              className="status-dot"
+              style={{
+                marginLeft: 6,
+                background: ptyConnected ? "var(--success)" : "var(--warning)",
+              }}
+            />
+            <button
+              className="btn"
+              style={{ marginLeft: "auto" }}
+              onClick={() => ptyWs?.send(JSON.stringify({ type: "input", data: "\x03" }))}
+            >
+              Ctrl+C
+            </button>
+            <button className="btn" onClick={() => setPtyOutput("")}>
+              清屏
+            </button>
+            <button className="btn" onClick={connectPty}>
+              重连
+            </button>
+          </>
+        ) : (
+          ["git status -sb", "git log -5 --oneline", "ls -la"].map((preset) => (
+            <button key={preset} className="btn" onClick={() => void run(preset)}>
+              {preset}
+            </button>
+          ))
+        )}
       </div>
+
+      {ptyMode ? (
+        <>
+          <pre
+            style={{
+              flex: 1,
+              margin: 0,
+              padding: 12,
+              overflow: "auto",
+              background: "var(--bg-code)",
+              color: "var(--text-primary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 12,
+              lineHeight: 1.5,
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {ptyOutput || (ptyConnected ? "PTY 已连接，输入命令回车执行…" : "正在连接 PTY…")}
+          </pre>
+          <div style={{ display: "flex", gap: 8, padding: 10, borderTop: "1px solid var(--border-subtle)" }}>
+            <input
+              value={ptyInput}
+              onChange={(e) => setPtyInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && sendPtyLine()}
+              placeholder="输入交互式终端命令（Enter 发送）…"
+              style={{
+                flex: 1,
+                padding: "7px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border-strong)",
+                background: "var(--bg-card)",
+                color: "var(--text-primary)",
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+              }}
+            />
+            <button className="btn btn-primary" disabled={!ptyConnected} onClick={sendPtyLine}>
+              发送
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ flex: 1, overflow: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+            {history.map((h, idx) => (
+              <div key={idx} style={{ background: "var(--bg-card)", padding: 10, borderRadius: 8, fontSize: 12 }}>
+                <div style={{ fontFamily: "var(--font-mono)", fontWeight: 600 }}>$ {h.command}</div>
+                {h.stdout && (
+                  <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)" }}>
+                    {h.stdout}
+                  </pre>
+                )}
+                {h.stderr && (
+                  <pre
+                    style={{
+                      margin: "6px 0 0",
+                      whiteSpace: "pre-wrap",
+                      color: "var(--danger)",
+                      fontFamily: "var(--font-mono)",
+                    }}
+                  >
+                    {h.stderr}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 8, padding: 10, borderTop: "1px solid var(--border-subtle)" }}>
+            <input
+              value={cmd}
+              onChange={(e) => setCmd(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void run()}
+              placeholder="输入命令在工作区执行…"
+              style={{
+                flex: 1,
+                padding: "7px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border-strong)",
+                background: "var(--bg-card)",
+                color: "var(--text-primary)",
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+              }}
+            />
+            <button className="btn btn-primary" disabled={running} onClick={() => void run()}>
+              运行
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

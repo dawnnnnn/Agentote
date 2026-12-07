@@ -9,6 +9,7 @@ import type {
   HubLocalInfo,
   PairInfoResponse,
   QuickExecResult,
+  RelayStatusResponse,
   SessionSummary,
   TunnelStatusResponse,
   WorkspaceDiff,
@@ -75,6 +76,17 @@ export class HubApi {
 
   tunnelStatus(): Promise<TunnelStatusResponse> {
     return this.req("/api/tunnel");
+  }
+
+  relayStatus(): Promise<RelayStatusResponse> {
+    return this.req("/api/relay");
+  }
+
+  setRelay(body: { relayUrl?: string; enabled?: boolean }): Promise<RelayStatusResponse> {
+    return this.req("/api/relay", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 
   setTunnel(enabled: boolean): Promise<TunnelStatusResponse> {

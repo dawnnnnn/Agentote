@@ -9,7 +9,7 @@ import {
   Smartphone,
   SquarePen,
 } from "lucide-react";
-import type { ConnectedMobileClient, SessionSummary, WorkspaceOption } from "../types";
+import type { ConnectedMobileClient, HostProfile, SessionSummary, WorkspaceOption } from "../types";
 import { AgentIcon } from "./AgentIcon";
 
 function formatRelativeTime(iso?: string): string {
@@ -34,14 +34,18 @@ interface SidebarProps {
   width: number;
   deviceName: string;
   isConnected: boolean;
+  hosts: HostProfile[];
+  activeHostId: string;
   mobileClients: ConnectedMobileClient[];
   username: string;
   sessions: SessionSummary[];
   workspaces: WorkspaceOption[];
   selectedSessionId: string | null;
   onSelectSession: (sessionId: string) => void;
+  onSelectHost: (hostId: string) => void;
   onNewSession: (cwd?: string) => void;
   onOpenPairPhone: () => void;
+  onOpenAddHost: () => void;
   onOpenSettings: () => void;
   onRefresh: () => void;
   onCollapse?: () => void;
@@ -51,14 +55,18 @@ export function Sidebar({
   width,
   deviceName,
   isConnected,
+  hosts,
+  activeHostId,
   mobileClients,
   username,
   sessions,
   workspaces,
   selectedSessionId,
   onSelectSession,
+  onSelectHost,
   onNewSession,
   onOpenPairPhone,
+  onOpenAddHost,
   onOpenSettings,
   onRefresh,
   onCollapse,
@@ -137,19 +145,33 @@ export function Sidebar({
             <button className="icon-btn" onClick={onRefresh} title="刷新/重连">
               <RefreshCw size={12} />
             </button>
-            <button className="icon-btn" onClick={onOpenPairPhone} title="添加/连接手机">
+            <button className="icon-btn" onClick={onOpenAddHost} title="添加远程主机">
               <Plus size={14} color="var(--accent)" />
             </button>
           </div>
         </div>
 
-        <button className="device-row active" onClick={onOpenSettings}>
-          <span
-            className="status-dot"
-            style={{ background: isConnected ? "var(--success)" : "var(--warning)" }}
-          />
-          <span className="truncate">{deviceName} (本机)</span>
-        </button>
+        {hosts.map((host) => {
+          const isActive = host.id === activeHostId;
+          const dotColor = isActive
+            ? isConnected
+              ? "var(--success)"
+              : "var(--warning)"
+            : "var(--text-muted)";
+          return (
+            <button
+              key={host.id}
+              className={`device-row ${isActive ? "active" : ""}`}
+              onClick={() => onSelectHost(host.id)}
+              title={host.baseUrl}
+            >
+              <span className="status-dot" style={{ background: dotColor }} />
+              <span className="truncate">
+                {host.isLocal ? `${deviceName} (本机)` : host.name}
+              </span>
+            </button>
+          );
+        })}
 
         {mobileClients.map((client, idx) => (
           <button className="device-row" key={`${client.name}-${idx}`} onClick={onOpenPairPhone}>

@@ -13,6 +13,7 @@ import type {
   SessionSummary,
 } from "../protocol/types";
 import { getGitBranch, getWorkspaceDiff } from "../services/git";
+import { AcpClient } from "./acp";
 import type { AdapterCallbacks, AgentAdapter } from "./base";
 
 export interface ParsedAntigravityEvent {
@@ -240,6 +241,11 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly sdkWorkers = new Map<string, SdkWorkerState>();
   private readonly cliProcs = new Map<string, Subprocess<"ignore", "pipe", "pipe">>();
   private readonly cliConvIds = new Map<string, string>();
+  private readonly acpToHubSession = new Map<string, string>();
+  private readonly loadedAcpSessions = new Set<string>();
+  private readonly acpTextBuffers = new Map<string, string>();
+  private readonly acpApprovals = new Map<string, number | string>();
+  private acpClient: AcpClient | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private sdkAvailable = false;
   private cliAvailable = false;
@@ -255,6 +261,46 @@ export class AntigravityAdapter implements AgentAdapter {
 
   private get canResumeNatively(): boolean {
     return this.sdkAvailable && Boolean(this.config.geminiApiKey);
+  }
+
+  private ensureAcpClient(): AcpClient {
+    if (!this.acpClient) {
+      this.acpClient = new AcpClient([this.config.agyBin, "acp"], {
+        onUpdate: (acpSessionId, parsed) => {
+          const hubSessionId = this.acpToHubSession.get(acpSessionId);
+          if (!hubSessionId) return;
+          if (parsed.title) {
+            this.callbacks.updateSession(hubSessionId, { title: parsed.title });
+          }
+          for (const ev of parsed.events) {
+            if (ev.type === "message.delta" && typeof ev.payload.text === "string") {
+              this.acpTextBuffers.set(
+                hubSessionId,
+                (this.acpTextBuffers.get(hubSessionId) || "") + ev.payload.text
+              );
+            }
+            this.callbacks.emitEvent(hubSessionId, ev.type, ev.payload);
+          }
+        },
+        onPermissionRequest: (req) => {
+          const hubSessionId = this.acpToHubSession.get(req.sessionId);
+          if (!hubSessionId) return;
+          const approvalId = `acp_apr_${randomUUID().slice(0, 12)}`;
+          this.acpApprovals.set(approvalId, req.rpcId);
+          this.callbacks.emitApproval(hubSessionId, {
+            id: approvalId,
+            sessionId: hubSessionId,
+            toolName: req.title,
+            title: req.title,
+            summary: req.summary,
+            input: req.input,
+            status: "pending",
+            createdAt: new Date().toISOString(),
+          });
+        },
+      });
+    }
+    return this.acpClient;
   }
 
   private async isCliInstalled(): Promise<{ ok: boolean; version?: string }> {
@@ -312,6 +358,8 @@ export class AntigravityAdapter implements AgentAdapter {
       }
     }
     this.cliProcs.clear();
+    this.acpClient?.stop();
+    this.acpClient = null;
     for (const [, state] of this.sdkWorkers) {
       try {
         state.proc.kill("SIGTERM");
@@ -330,7 +378,7 @@ export class AntigravityAdapter implements AgentAdapter {
     );
 
     const modes: string[] = [];
-    if (cli.ok) modes.push("agy-cli (interactive)");
+    if (cli.ok) modes.push("agy-acp (persistent)");
     if (sdk.ok) modes.push("python-sdk (interactive)");
     if (hasBrainDir) modes.push("desktop-transcript-sync");
     if (hasLs) modes.push("conversation-service");
@@ -339,9 +387,9 @@ export class AntigravityAdapter implements AgentAdapter {
       kind: "antigravity",
       available: cli.ok || sdk.ok || hasBrainDir || hasLs,
       mode: modes.join(" + ") || "unavailable",
-      version: cli.version || (sdk.version ? `sdk ${sdk.version}` : undefined),
+      version: this.acpClient?.version || cli.version || (sdk.version ? `sdk ${sdk.version}` : undefined),
       detail: cli.ok
-        ? `agy CLI ready (${this.config.agyBin})`
+        ? `agy ACP ready (${this.config.agyBin} acp)`
         : sdk.ok
           ? `Python SDK ready (${this.config.agyPythonBin})`
           : hasBrainDir
@@ -355,12 +403,43 @@ export class AntigravityAdapter implements AgentAdapter {
     if (cli.ok) {
       this.cliAvailable = true;
       const now = new Date().toISOString();
-      const id = `agy_cli_${randomUUID()}`;
       const branch = await getGitBranch(input.cwd);
       const title =
         input.title?.trim() ||
         (input.prompt ? input.prompt.slice(0, 48) : "Antigravity Session");
 
+      try {
+        const acp = this.ensureAcpClient();
+        const acpSessionId = await acp.newSession(input.cwd, input.model);
+        const id = `agy_acp_${acpSessionId}`;
+        this.acpToHubSession.set(acpSessionId, id);
+        this.loadedAcpSessions.add(acpSessionId);
+
+        const session = this.callbacks.upsertSession({
+          id,
+          externalId: acpSessionId,
+          agent: "antigravity",
+          title,
+          cwd: input.cwd,
+          branch,
+          model: input.model,
+          status: input.prompt ? "running" : "idle",
+          readOnly: false,
+          lastMessagePreview: input.prompt?.slice(0, 120),
+          changedFilesCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        if (input.prompt?.trim()) {
+          await this.sendMessage(session, input.prompt.trim());
+        }
+        return session;
+      } catch (err) {
+        console.warn(`⚠️ agy acp unavailable, falling back to stream-json CLI: ${String(err)}`);
+      }
+
+      const id = `agy_cli_${randomUUID()}`;
       const session = this.callbacks.upsertSession({
         id,
         externalId: id,
@@ -470,6 +549,10 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async sendMessage(session: SessionSummary, text: string): Promise<void> {
+    if (session.id.startsWith("agy_acp_")) {
+      await this.runAcpTurn(session, text);
+      return;
+    }
     if (session.id.startsWith("agy_cli_")) {
       await this.runAgyCliTurn(session, text);
       return;
@@ -491,6 +574,47 @@ export class AntigravityAdapter implements AgentAdapter {
 
     worker.proc.stdin.write(`${JSON.stringify({ type: "chat", text })}\n`);
     await worker.proc.stdin.flush();
+  }
+
+  private async runAcpTurn(session: SessionSummary, text: string): Promise<void> {
+    const acp = this.ensureAcpClient();
+    const acpSessionId = session.externalId;
+    this.acpToHubSession.set(acpSessionId, session.id);
+    this.acpTextBuffers.set(session.id, "");
+
+    this.callbacks.emitEvent(session.id, "message.user", { text });
+    this.callbacks.updateSession(session.id, {
+      status: "running",
+      lastMessagePreview: text.slice(0, 120),
+    });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "running" });
+
+    void (async () => {
+      try {
+        if (!this.loadedAcpSessions.has(acpSessionId)) {
+          await acp.resumeSession(acpSessionId, session.cwd);
+          this.loadedAcpSessions.add(acpSessionId);
+        }
+        await acp.prompt(acpSessionId, text);
+        const fullText = (this.acpTextBuffers.get(session.id) || "").trimEnd();
+        this.acpTextBuffers.delete(session.id);
+        if (fullText) {
+          this.callbacks.emitEvent(session.id, "message.done", { text: fullText });
+          this.callbacks.updateSession(session.id, {
+            status: "idle",
+            lastMessagePreview: fullText.slice(0, 140),
+          });
+        } else {
+          this.callbacks.updateSession(session.id, { status: "idle" });
+        }
+        this.callbacks.emitEvent(session.id, "session.status", { status: "idle" });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.callbacks.emitEvent(session.id, "error", { message: msg });
+        this.callbacks.updateSession(session.id, { status: "error" });
+        this.callbacks.emitEvent(session.id, "session.status", { status: "error" });
+      }
+    })();
   }
 
   private async runAgyCliTurn(session: SessionSummary, text: string): Promise<void> {
@@ -610,13 +734,25 @@ export class AntigravityAdapter implements AgentAdapter {
 
   async respondApproval(
     _session: SessionSummary,
-    _approval: ApprovalRequest,
-    _decision: ApprovalDecision
+    approval: ApprovalRequest,
+    decision: ApprovalDecision
   ): Promise<void> {
-    throw new Error("Antigravity SDK sessions run autonomously without host approval prompts.");
+    const rpcId = this.acpApprovals.get(approval.id);
+    if (rpcId !== undefined && this.acpClient) {
+      this.acpApprovals.delete(approval.id);
+      await this.acpClient.respondPermission(rpcId, decision);
+      return;
+    }
+    throw new Error("No pending ACP approval for this session.");
   }
 
   async cancel(session: SessionSummary): Promise<void> {
+    if (session.id.startsWith("agy_acp_") && this.acpClient) {
+      await this.acpClient.cancel(session.externalId);
+      this.callbacks.updateSession(session.id, { status: "idle" });
+      this.callbacks.emitEvent(session.id, "session.status", { status: "idle" });
+      return;
+    }
     const cliProc = this.cliProcs.get(session.id);
     if (cliProc && cliProc.exitCode === null) {
       try {

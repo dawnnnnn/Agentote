@@ -5,6 +5,7 @@ import {
   parseAgyCliStreamLine,
   parseAntigravityTranscriptLine,
 } from "../src/adapters/antigravity";
+import { parseAcpUpdate } from "../src/adapters/acp";
 import {
   buildPairingUri,
   encodeQrMatrix,
@@ -273,5 +274,37 @@ describe("AntigravityAdapter agy CLI stream-json parser", () => {
     expect(resEv?.done).toBe(true);
     expect(resEv?.isError).toBe(false);
     expect(resEv?.events).toEqual([{ type: "message.done", payload: { text: "Hello world" } }]);
+  });
+});
+
+describe("AcpClient session/update parser", () => {
+  test("parses agent_message_chunk, agent_thought_chunk, tool_call, and session_info_update", () => {
+    const msg = parseAcpUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Hello ACP" },
+    });
+    expect(msg.events).toEqual([{ type: "message.delta", payload: { text: "Hello ACP" } }]);
+
+    const thought = parseAcpUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Thinking..." },
+    });
+    expect(thought.events).toEqual([{ type: "thinking.delta", payload: { text: "Thinking..." } }]);
+
+    const tool = parseAcpUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "tc_1",
+      title: "Read File",
+      status: "completed",
+      rawInput: { path: "README.md" },
+    });
+    expect(tool.events[0]?.type).toBe("tool.call");
+    expect(tool.events[0]?.payload.status).toBe("done");
+
+    const info = parseAcpUpdate({
+      sessionUpdate: "session_info_update",
+      title: "New Title",
+    });
+    expect(info.title).toBe("New Title");
   });
 });

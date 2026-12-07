@@ -1,0 +1,12 @@
+name = "agentote-relay"
+main = "src/worker.ts"
+compatibility_date = "2025-04-01"
+
+[durable_objects]
+bindings = [
+  { name = "HUB_RELAY", class_name = "HubRelayDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HubRelayDO"]

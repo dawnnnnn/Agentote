@@ -5,12 +5,20 @@ import type { ApprovalDecision, CreateSessionInput } from "./protocol/types";
 import {
   buildPairingUri,
   detectBestHubUrl,
+  detectLanHubUrl,
   renderQrSvg,
   renderQrTerminal,
 } from "./services/qr";
+import { createRelayController, type RelayController } from "./services/relay-client";
+import { spawnPtyBridge, type PtyHandle } from "./services/pty";
 import { createTunnelController, type TunnelController } from "./services/tunnel";
 
 interface WsClientData {
+  mode?: "events" | "pty";
+  ptyCwd?: string;
+  ptyCols?: number;
+  ptyRows?: number;
+  pty?: PtyHandle;
   subscribedSessions: Set<string>;
   clientType: "desktop" | "mobile";
   clientName: string;
@@ -40,7 +48,8 @@ export function createServer(
   config: HubConfig,
   hub: AgentHub,
   getPublicUrl?: () => string | undefined,
-  tunnelCtl?: TunnelController
+  tunnelCtl?: TunnelController,
+  relayCtl?: RelayController
 ) {
   const sockets = new Set<ServerWebSocket<WsClientData>>();
 
@@ -104,17 +113,23 @@ export function createServer(
       }
 
       if (url.pathname === "/pair-info" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || isAuthorized(req, url, config.token))) {
-        const hubUrl = detectBestHubUrl(srv.port ?? config.port, getPublicUrl?.());
+        const port = srv.port ?? config.port;
+        const hubUrl = detectBestHubUrl(port, getPublicUrl?.());
+        const lanUrl = detectLanHubUrl(port);
         return jsonResponse({
           hubUrl,
+          lanUrl,
+          hubId: config.hubId,
           token: config.token,
-          pairingUri: buildPairingUri(hubUrl, config.token),
+          pairingUri: buildPairingUri(hubUrl, config.token, { lanUrl, hubId: config.hubId }),
         });
       }
 
       if (url.pathname === "/pair" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || isAuthorized(req, url, config.token))) {
-        const hubUrl = detectBestHubUrl(srv.port ?? config.port, getPublicUrl?.());
-        const uri = buildPairingUri(hubUrl, config.token);
+        const port = srv.port ?? config.port;
+        const hubUrl = detectBestHubUrl(port, getPublicUrl?.());
+        const lanUrl = detectLanHubUrl(port);
+        const uri = buildPairingUri(hubUrl, config.token, { lanUrl, hubId: config.hubId });
         const svg = renderQrSvg(uri);
         const html = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Pair Agentote</title>
@@ -129,6 +144,28 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
 
       if (!isAuthorized(req, url, config.token)) {
         return jsonResponse({ error: "Unauthorized" }, 401);
+      }
+
+      if (url.pathname === "/ws/pty") {
+        const sessionId = url.searchParams.get("sessionId") || "";
+        const detail = sessionId ? hub.getSessionDetail(sessionId) : null;
+        const ptyCwd = detail?.session.cwd || config.workspaceRoots[0] || process.cwd();
+        const ptyCols = Number(url.searchParams.get("cols") || 80);
+        const ptyRows = Number(url.searchParams.get("rows") || 24);
+        const upgraded = srv.upgrade(req, {
+          data: {
+            mode: "pty",
+            ptyCwd,
+            ptyCols,
+            ptyRows,
+            subscribedSessions: new Set<string>(),
+            clientType: "desktop",
+            clientName: "PTY",
+            connectedAt: new Date().toISOString(),
+          },
+        });
+        if (upgraded) return undefined;
+        return jsonResponse({ error: "PTY WebSocket upgrade failed" }, 400);
       }
 
       if (url.pathname === "/ws") {
@@ -160,6 +197,36 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
         if (req.method === "GET" && url.pathname === "/api/clients") {
           return jsonResponse(getConnectedClientsSummary());
         }
+        // GET/POST /api/relay —— 运行时配置并开关固定公网 Relay 中继
+        if (url.pathname === "/api/relay") {
+          if (!relayCtl) return jsonResponse({ error: "Relay unavailable" }, 501);
+          if (req.method === "POST") {
+            const body = (await req.json().catch(() => ({}))) as {
+              relayUrl?: string;
+              enabled?: boolean;
+            };
+            if (body.enabled === false) {
+              relayCtl.stop();
+              if (body.relayUrl !== undefined) {
+                config.relayUrl = body.relayUrl.trim() || undefined;
+                savePersistedConfigPatch({ relayUrl: config.relayUrl ?? "" });
+              }
+            } else {
+              const nextUrl = (body.relayUrl ?? config.relayUrl ?? "").trim();
+              if (!nextUrl) {
+                return jsonResponse({ error: "relayUrl is required" }, 400);
+              }
+              config.relayUrl = nextUrl;
+              savePersistedConfigPatch({ relayUrl: nextUrl });
+              const status = await relayCtl.start(nextUrl);
+              if (!status.connected) {
+                return jsonResponse(status, 502);
+              }
+            }
+          }
+          return jsonResponse(relayCtl.getStatus());
+        }
+
         // GET/POST /api/tunnel  —— 运行时开关公网隧道（Cloudflare / Pinggy 自动降级）
         if (url.pathname === "/api/tunnel") {
           if (!tunnelCtl) return jsonResponse({ error: "Tunnel unavailable" }, 501);
@@ -319,11 +386,34 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
     },
     websocket: {
       open(ws) {
+        if (ws.data.mode === "pty") {
+          ws.data.pty = spawnPtyBridge({
+            cwd: ws.data.ptyCwd || process.cwd(),
+            cols: ws.data.ptyCols || 80,
+            rows: ws.data.ptyRows || 24,
+            onOutput: (data) => {
+              try {
+                ws.send(JSON.stringify({ type: "output", data }));
+              } catch {
+                // ignore
+              }
+            },
+            onExit: (code) => {
+              try {
+                ws.send(JSON.stringify({ type: "exit", code }));
+                ws.close(1000, "PTY exited");
+              } catch {
+                // ignore
+              }
+            },
+          });
+          return;
+        }
         sockets.add(ws);
         ws.send(
           JSON.stringify({
             type: "hello",
-            serverVersion: "0.2.0",
+            serverVersion: "0.3.0",
             adapters: ["claude", "codex", "antigravity"],
             ...getConnectedClientsSummary(),
           })
@@ -331,6 +421,24 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
         broadcastClients();
       },
       message(ws, raw) {
+        if (ws.data.mode === "pty") {
+          try {
+            const msg = JSON.parse(String(raw)) as {
+              type?: string;
+              data?: string;
+              cols?: number;
+              rows?: number;
+            };
+            if (msg.type === "input" && typeof msg.data === "string") {
+              ws.data.pty?.write(msg.data);
+            } else if (msg.type === "resize" && msg.cols && msg.rows) {
+              ws.data.pty?.resize(msg.cols, msg.rows);
+            }
+          } catch {
+            // ignore
+          }
+          return;
+        }
         try {
           const msg = JSON.parse(String(raw)) as {
             type: string;
@@ -357,6 +465,11 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
         }
       },
       close(ws) {
+        if (ws.data.mode === "pty") {
+          ws.data.pty?.close();
+          ws.data.pty = undefined;
+          return;
+        }
         sockets.delete(ws);
         broadcastClients();
       },
@@ -373,10 +486,27 @@ if (import.meta.main) {
 
   let actualPort = config.port;
   const tunnel = createTunnelController(() => actualPort);
-  const server = createServer(config, hub, () => tunnel.getUrl() ?? undefined, tunnel);
+  const relay = createRelayController(config, () => actualPort);
+  const server = createServer(
+    config,
+    hub,
+    () => relay.getPublicUrl() ?? tunnel.getUrl() ?? undefined,
+    tunnel,
+    relay
+  );
   actualPort = server.port ?? config.port;
 
-  if (config.tunnelMode === "cloudflared" && !process.env.AGENTOTE_PUBLIC_URL) {
+  if (config.relayUrl) {
+    console.log(`🔗 Connecting to Relay: ${config.relayUrl} (hubId=${config.hubId})...`);
+    const relayStatus = await relay.start(config.relayUrl);
+    if (relayStatus.connected) {
+      console.log(`🔗 Relay ready: ${relayStatus.publicUrl}`);
+    } else if (relayStatus.error) {
+      console.warn(`⚠️ Relay connect failed: ${relayStatus.error}`);
+    }
+  }
+
+  if (config.tunnelMode === "cloudflared" && !process.env.AGENTOTE_PUBLIC_URL && !relay.getPublicUrl()) {
     console.log("☁️ Starting Public Tunnel (Cloudflare -> Pinggy fallback)...");
     const result = await tunnel.start(10000);
     if (result.url) {
@@ -386,8 +516,9 @@ if (import.meta.main) {
     }
   }
 
-  const bestUrl = detectBestHubUrl(actualPort, tunnel.getUrl() ?? undefined);
-  const pairingUri = buildPairingUri(bestUrl, config.token);
+  const bestUrl = detectBestHubUrl(actualPort, relay.getPublicUrl() ?? tunnel.getUrl() ?? undefined);
+  const lanUrl = detectLanHubUrl(actualPort);
+  const pairingUri = buildPairingUri(bestUrl, config.token, { lanUrl, hubId: config.hubId });
 
   console.log(`\n🚀 Agentote Hub running at http://${server.hostname}:${server.port}`);
   console.log(`🌐 Recommended URL: ${bestUrl}`);
@@ -400,6 +531,7 @@ if (import.meta.main) {
   console.log("");
 
   const shutdown = async () => {
+    relay.stop();
     tunnel.stop();
     server.stop(true);
     await hub.stop();

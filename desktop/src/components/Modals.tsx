@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import type { HubApi } from "../api";
+import { HubApi } from "../api";
 import type {
   ArtifactItem,
   ConnectedMobileClient,
   FileBrowserResult,
   HealthResponse,
+  HostProfile,
   HubLocalInfo,
   PairInfoResponse,
   QuickExecResult,
@@ -579,6 +580,169 @@ export function ArtifactsModal({
             <pre style={{ flex: 1, margin: 0, overflow: "auto", fontSize: 12.5, whiteSpace: "pre-wrap" }}>
               {selected?.content || ""}
             </pre>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AddHostModal({
+  remoteHosts,
+  onAdd,
+  onRemove,
+  onClose,
+}: {
+  remoteHosts: HostProfile[];
+  onAdd: (host: HostProfile) => Promise<void>;
+  onRemove: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [pairingUri, setPairingUri] = useState("");
+  const [name, setName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleParseUri = (raw: string) => {
+    setPairingUri(raw);
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("agentote://pair")) {
+      try {
+        const parsed = new URL(trimmed.replace("agentote://", "https://"));
+        const u = parsed.searchParams.get("url") || "";
+        const t = parsed.searchParams.get("token") || "";
+        const h = parsed.searchParams.get("hubId") || "";
+        if (u) setBaseUrl(u);
+        if (t) setToken(t);
+        if (h && !name) setName(`Host ${h.slice(0, 6)}`);
+      } catch {
+        // ignore invalid uri
+      }
+    }
+  };
+
+  const submit = async () => {
+    const cleanUrl = baseUrl.trim().replace(/\/$/, "");
+    const cleanTok = token.trim();
+    if (!cleanUrl || !cleanTok) {
+      setError("请填写 Hub 地址与 Pairing Token（或粘贴 agentote://pair 链接）");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const api = new HubApi(cleanUrl, cleanTok);
+      const h = await api.health();
+      await onAdd({
+        id: `remote_${Date.now()}`,
+        name: name.trim() || h.deviceName || cleanUrl,
+        baseUrl: cleanUrl,
+        token: cleanTok,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "无法连接到该主机");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <span style={{ fontWeight: 600, fontSize: 16 }}>添加远程主机</span>
+          <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
+            关闭
+          </button>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }}>
+          <label style={{ color: "var(--text-secondary)" }}>快捷粘贴配对链接（可选）</label>
+          <input
+            value={pairingUri}
+            onChange={(e) => handleParseUri(e.target.value)}
+            placeholder="agentote://pair?url=https://...&token=..."
+            style={{
+              width: "100%",
+              padding: "7px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11.5,
+            }}
+          />
+
+          <label style={{ color: "var(--text-secondary)", marginTop: 4 }}>主机名称</label>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="如：Ubuntu-GPU-02 / Studio Mac mini"
+            style={{
+              width: "100%",
+              padding: "7px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+            }}
+          />
+
+          <label style={{ color: "var(--text-secondary)", marginTop: 4 }}>Hub / Relay 地址</label>
+          <input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="https://relay.example.com/h/<hubId> 或 http://192.168.1.50:8787"
+            style={{
+              width: "100%",
+              padding: "7px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11.5,
+            }}
+          />
+
+          <label style={{ color: "var(--text-secondary)", marginTop: 4 }}>Pairing Token</label>
+          <input
+            type="password"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder="粘贴目标主机启动时打印的 Token"
+            style={{
+              width: "100%",
+              padding: "7px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11.5,
+            }}
+          />
+        </div>
+
+        {error && <div style={{ color: "var(--danger)", fontSize: 12 }}>{error}</div>}
+
+        <button className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
+          {busy ? "验证连接中…" : "测试并添加主机"}
+        </button>
+
+        {remoteHosts.length > 0 && (
+          <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>已添加的远程主机</div>
+            {remoteHosts.map((h) => (
+              <div key={h.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+                <span className="truncate" style={{ flex: 1 }}>{h.name}</span>
+                <button className="btn btn-danger" onClick={() => onRemove(h.id)}>移除</button>
+              </div>
+            ))}
           </div>
         )}
       </div>

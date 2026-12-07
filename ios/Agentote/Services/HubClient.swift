@@ -220,6 +220,23 @@ final class HubClient {
         webSocketTask?.send(.string(text)) { _ in }
     }
 
+    func makePtyWebSocketTask(sessionId: String) -> URLSessionWebSocketTask? {
+        let trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let wsBase = trimmed
+            .replacingOccurrences(of: "https://", with: "wss://", options: .caseInsensitive)
+            .replacingOccurrences(of: "http://", with: "ws://", options: .caseInsensitive)
+        guard var comps = URLComponents(string: wsBase + "/ws/pty") else { return nil }
+        comps.queryItems = [
+            URLQueryItem(name: "sessionId", value: sessionId),
+            URLQueryItem(name: "token", value: token),
+            URLQueryItem(name: "cols", value: "80"),
+            URLQueryItem(name: "rows", value: "24"),
+        ]
+        guard let url = comps.url else { return nil }
+        return session.webSocketTask(with: url)
+    }
+
     func disconnectWebSocket() {
         pingTask?.cancel()
         pingTask = nil

@@ -6,7 +6,7 @@ import {
   stopLocalHub,
 } from "./api";
 import { HomeComposer } from "./components/HomeComposer";
-import { PairPhoneModal } from "./components/Modals";
+import { AddHostModal, PairPhoneModal } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_MONO, DEFAULT_SANS, ZOOM_STEP, clampZoom } from "./fonts";
@@ -19,6 +19,7 @@ import type {
   ApprovalRequest,
   ConnectedMobileClient,
   HealthResponse,
+  HostProfile,
   HubEvent,
   HubLocalInfo,
   PairInfoResponse,
@@ -42,9 +43,18 @@ export function App() {
   const lastSeqRef = useRef<Record<string, number>>({});
   const wsRef = useRef<WebSocket | null>(null);
 
-  const [modal, setModal] = useState<null | "pair" | "settings">(null);
+  const [modal, setModal] = useState<null | "pair" | "settings" | "add-host">(null);
   const [mobileClients, setMobileClients] = useState<ConnectedMobileClient[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [remoteHosts, setRemoteHosts] = useState<HostProfile[]>(() => {
+    try {
+      const raw = localStorage.getItem("agentote.remoteHosts");
+      return raw ? (JSON.parse(raw) as HostProfile[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeHostId, setActiveHostId] = useState<string>("local");
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.sidebarWidth"));
     return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 268;
@@ -143,8 +153,23 @@ export function App() {
     });
   };
 
-  const token = localInfo?.token || pairInfo?.token || "";
-  const api = useMemo(() => new HubApi("http://127.0.0.1:8787", token), [token]);
+  const localToken = localInfo?.token || pairInfo?.token || "";
+  const hosts = useMemo<HostProfile[]>(() => {
+    const localHost: HostProfile = {
+      id: "local",
+      name: health?.deviceName || "本机",
+      baseUrl: "http://127.0.0.1:8787",
+      token: localToken,
+      isLocal: true,
+    };
+    return [localHost, ...remoteHosts];
+  }, [health?.deviceName, localToken, remoteHosts]);
+
+  const activeHost = hosts.find((h) => h.id === activeHostId) || hosts[0];
+  const api = useMemo(
+    () => new HubApi(activeHost.baseUrl, activeHost.token),
+    [activeHost.baseUrl, activeHost.token]
+  );
 
   const applyEvent = useCallback((ev: HubEvent) => {
     const sid = ev.sessionId;
@@ -269,16 +294,17 @@ export function App() {
     });
   }, []);
 
-  const connectHub = useCallback(async (overrideToken?: string) => {
+  const connectHub = useCallback(async (overrideToken?: string, overrideHost?: HostProfile) => {
     const info = await getHubLocalInfo();
     setLocalInfo(info);
-    const tok = overrideToken || info.token || "";
+    const target = overrideHost ?? activeHost;
+    const tok = overrideToken || (target.isLocal ? info.token || "" : target.token);
     if (!tok) {
       setIsConnected(false);
       return;
     }
 
-    const client = new HubApi("http://127.0.0.1:8787", tok);
+    const client = new HubApi(target.baseUrl, tok);
     try {
       const [h, p, sRes, wRes] = await Promise.all([
         client.health(),
@@ -295,12 +321,15 @@ export function App() {
       }
       setApprovals(groupedApr);
       setWorkspaces(wRes.workspaces);
-      setCwd((prev) => prev || wRes.workspaces[0]?.path || info.homeDir);
+      setCwd(wRes.workspaces[0]?.path || info.homeDir);
       setIsConnected(true);
 
       wsRef.current?.close();
+      const wsBase = target.baseUrl
+        .replace(/^https:\/\//i, "wss://")
+        .replace(/^http:\/\//i, "ws://");
       const ws = new WebSocket(
-        `ws://127.0.0.1:8787/ws?token=${encodeURIComponent(tok)}&client=desktop`
+        `${wsBase}/ws?token=${encodeURIComponent(tok)}&client=desktop`
       );
       wsRef.current = ws;
       ws.onmessage = (msg) => {
@@ -337,7 +366,7 @@ export function App() {
     } catch {
       setIsConnected(false);
     }
-  }, [applyEvent]);
+  }, [activeHost, applyEvent]);
 
   const bootstrap = useCallback(async (customDir?: string) => {
     const info = await startLocalHub(customDir);
@@ -388,17 +417,29 @@ export function App() {
             width={sidebarWidth}
             deviceName={deviceName}
             isConnected={isConnected}
+            hosts={hosts}
+            activeHostId={activeHost.id}
             mobileClients={mobileClients}
             username={localInfo?.username || "user"}
             sessions={sessions}
             workspaces={workspaces}
             selectedSessionId={selectedSessionId}
             onSelectSession={(sid) => void openSession(sid)}
+            onSelectHost={(hostId) => {
+              const target = hosts.find((h) => h.id === hostId);
+              if (!target) return;
+              setActiveHostId(hostId);
+              setSelectedSessionId(null);
+              setTimelines({});
+              lastSeqRef.current = {};
+              void connectHub(undefined, target);
+            }}
             onNewSession={(projectCwd) => {
               if (projectCwd) setCwd(projectCwd);
               setSelectedSessionId(null);
             }}
             onOpenPairPhone={() => setModal("pair")}
+            onOpenAddHost={() => setModal("add-host")}
             onOpenSettings={() => {
               void getHubLocalInfo().then(setLocalInfo);
               setModal("settings");
@@ -463,6 +504,32 @@ export function App() {
           mobileClients={mobileClients}
           onPairInfoChange={setPairInfo}
           onBootstrap={() => bootstrap()}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === "add-host" && (
+        <AddHostModal
+          remoteHosts={remoteHosts}
+          onAdd={async (host) => {
+            const next = [...remoteHosts.filter((h) => h.baseUrl !== host.baseUrl), host];
+            setRemoteHosts(next);
+            localStorage.setItem("agentote.remoteHosts", JSON.stringify(next));
+            setActiveHostId(host.id);
+            setSelectedSessionId(null);
+            setTimelines({});
+            lastSeqRef.current = {};
+            await connectHub(undefined, host);
+          }}
+          onRemove={(id) => {
+            const next = remoteHosts.filter((h) => h.id !== id);
+            setRemoteHosts(next);
+            localStorage.setItem("agentote.remoteHosts", JSON.stringify(next));
+            if (activeHostId === id) {
+              setActiveHostId("local");
+              void connectHub(undefined, hosts[0]);
+            }
+          }}
           onClose={() => setModal(null)}
         />
       )}

@@ -4,6 +4,8 @@ import SwiftUI
 struct PairingPayload {
     let url: String
     let token: String
+    let lanUrl: String?
+    let hubId: String?
 
     static func parse(_ raw: String) -> PairingPayload? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -13,14 +15,16 @@ struct PairingPayload {
            let url = components.queryItems?.first(where: { $0.name == "url" })?.value,
            let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
            !url.isEmpty, !token.isEmpty {
-            return PairingPayload(url: url, token: token)
+            let lanUrl = components.queryItems?.first(where: { $0.name == "lanUrl" })?.value
+            let hubId = components.queryItems?.first(where: { $0.name == "hubId" })?.value
+            return PairingPayload(url: url, token: token, lanUrl: lanUrl, hubId: hubId)
         }
 
         if let data = trimmed.data(using: .utf8),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: String],
            let url = json["url"], let token = json["token"],
            !url.isEmpty, !token.isEmpty {
-            return PairingPayload(url: url, token: token)
+            return PairingPayload(url: url, token: token, lanUrl: json["lanUrl"], hubId: json["hubId"])
         }
         return nil
     }
