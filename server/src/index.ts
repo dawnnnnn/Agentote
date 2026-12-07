@@ -12,6 +12,9 @@ import { createTunnelController, type TunnelController } from "./services/tunnel
 
 interface WsClientData {
   subscribedSessions: Set<string>;
+  clientType: "desktop" | "mobile";
+  clientName: string;
+  connectedAt: string;
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -40,6 +43,32 @@ export function createServer(
   tunnelCtl?: TunnelController
 ) {
   const sockets = new Set<ServerWebSocket<WsClientData>>();
+
+  const getConnectedClientsSummary = () => {
+    const mobileClients: Array<{ name: string; connectedAt: string }> = [];
+    let desktopCount = 0;
+    for (const ws of sockets) {
+      if (ws.data.clientType === "desktop") {
+        desktopCount++;
+      } else {
+        mobileClients.push({
+          name: ws.data.clientName || "iPhone / iPad",
+          connectedAt: ws.data.connectedAt,
+        });
+      }
+    }
+    return { desktopCount, mobileCount: mobileClients.length, mobileClients };
+  };
+
+  const broadcastClients = () => {
+    const frame = JSON.stringify({
+      type: "clients.updated",
+      ...getConnectedClientsSummary(),
+    });
+    for (const ws of sockets) {
+      ws.send(frame);
+    }
+  };
 
   hub.onEvent((event) => {
     const frame = JSON.stringify({ type: "event", event });
@@ -103,24 +132,49 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
       }
 
       if (url.pathname === "/ws") {
+        const rawClient = url.searchParams.get("client");
+        const ua = req.headers.get("user-agent") || "";
+        const clientType: "desktop" | "mobile" =
+          rawClient === "desktop"
+            ? "desktop"
+            : rawClient === "mobile" || /Agentote|CFNetwork|Darwin/i.test(ua)
+              ? "mobile"
+              : "mobile";
+        const clientName =
+          url.searchParams.get("name")?.trim() ||
+          (clientType === "desktop" ? "Mac Desktop" : "iPhone / iPad");
+
         const upgraded = srv.upgrade(req, {
-          data: { subscribedSessions: new Set<string>() },
+          data: {
+            subscribedSessions: new Set<string>(),
+            clientType,
+            clientName,
+            connectedAt: new Date().toISOString(),
+          },
         });
         if (upgraded) return undefined;
         return jsonResponse({ error: "WebSocket upgrade failed" }, 400);
       }
 
       try {
-        // GET/POST /api/tunnel  —— 运行时开关 Cloudflare 公网隧道
+        if (req.method === "GET" && url.pathname === "/api/clients") {
+          return jsonResponse(getConnectedClientsSummary());
+        }
+        // GET/POST /api/tunnel  —— 运行时开关公网隧道（Cloudflare / Pinggy 自动降级）
         if (url.pathname === "/api/tunnel") {
           if (!tunnelCtl) return jsonResponse({ error: "Tunnel unavailable" }, 501);
           if (req.method === "POST") {
             const body = (await req.json().catch(() => ({}))) as { enabled?: boolean };
             if (body.enabled) {
-              const publicUrl = await tunnelCtl.start();
-              if (!publicUrl) {
+              const res = await tunnelCtl.start();
+              if (!res.url) {
                 return jsonResponse(
-                  { enabled: false, url: null, error: "未能启动 cloudflared，请确认已安装：brew install cloudflared" },
+                  {
+                    enabled: false,
+                    url: null,
+                    provider: null,
+                    error: res.error || "未能启动公网隧道，请检查网络连接",
+                  },
                   502
                 );
               }
@@ -128,7 +182,12 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
               tunnelCtl.stop();
             }
           }
-          return jsonResponse({ enabled: tunnelCtl.isRunning(), url: tunnelCtl.getUrl() });
+          return jsonResponse({
+            enabled: tunnelCtl.isRunning(),
+            url: tunnelCtl.getUrl(),
+            provider: tunnelCtl.getProvider(),
+            error: tunnelCtl.getError(),
+          });
         }
 
         // GET /api/config
@@ -266,8 +325,10 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             type: "hello",
             serverVersion: "0.2.0",
             adapters: ["claude", "codex", "antigravity"],
+            ...getConnectedClientsSummary(),
           })
         );
+        broadcastClients();
       },
       message(ws, raw) {
         try {
@@ -297,6 +358,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
       },
       close(ws) {
         sockets.delete(ws);
+        broadcastClients();
       },
     },
   });
@@ -315,9 +377,13 @@ if (import.meta.main) {
   actualPort = server.port ?? config.port;
 
   if (config.tunnelMode === "cloudflared" && !process.env.AGENTOTE_PUBLIC_URL) {
-    console.log("☁️ Starting Cloudflare Quick Tunnel (http2)...");
-    const publicUrl = await tunnel.start(8000);
-    if (publicUrl) console.log(`☁️ Cloudflare Tunnel ready: ${publicUrl}`);
+    console.log("☁️ Starting Public Tunnel (Cloudflare -> Pinggy fallback)...");
+    const result = await tunnel.start(10000);
+    if (result.url) {
+      console.log(`☁️ Public Tunnel ready (${result.provider}): ${result.url}`);
+    } else if (result.error) {
+      console.warn(`⚠️ Public Tunnel failed: ${result.error}`);
+    }
   }
 
   const bestUrl = detectBestHubUrl(actualPort, tunnel.getUrl() ?? undefined);

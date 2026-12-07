@@ -8,7 +8,7 @@ import {
   Smartphone,
   SquarePen,
 } from "lucide-react";
-import type { SessionSummary, WorkspaceOption } from "../types";
+import type { ConnectedMobileClient, SessionSummary, WorkspaceOption } from "../types";
 import { AgentIcon } from "./AgentIcon";
 
 interface ProjectGroup {
@@ -21,6 +21,7 @@ interface SidebarProps {
   width: number;
   deviceName: string;
   isConnected: boolean;
+  mobileClients: ConnectedMobileClient[];
   username: string;
   sessions: SessionSummary[];
   workspaces: WorkspaceOption[];
@@ -36,6 +37,7 @@ export function Sidebar({
   width,
   deviceName,
   isConnected,
+  mobileClients,
   username,
   sessions,
   workspaces,
@@ -92,8 +94,14 @@ export function Sidebar({
           <span>新会话</span>
         </button>
         <button className="ghost-nav-btn" onClick={onOpenPairPhone}>
-          <Smartphone size={15} color="var(--text-secondary)" />
-          <span>手机连接</span>
+          <Smartphone size={15} color={mobileClients.length > 0 ? "var(--success)" : "var(--text-secondary)"} />
+          <span>{mobileClients.length > 0 ? `手机已连接 (${mobileClients.length})` : "手机连接"}</span>
+          {mobileClients.length > 0 && (
+            <span
+              className="status-dot"
+              style={{ background: "var(--success)", marginLeft: "auto" }}
+            />
+          )}
         </button>
       </div>
 
@@ -112,6 +120,13 @@ export function Sidebar({
           />
           <span className="truncate">{deviceName} (本机)</span>
         </div>
+
+        {mobileClients.map((client, idx) => (
+          <div className="device-row" key={`${client.name}-${idx}`}>
+            <span className="status-dot" style={{ background: "var(--success)" }} />
+            <span className="truncate">{client.name} (已连接)</span>
+          </div>
+        ))}
 
         <div className="section-header" style={{ marginTop: 14 }}>
           <span>项目</span>

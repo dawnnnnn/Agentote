@@ -24,6 +24,7 @@ interface SettingsModalProps {
   onChangeAppearance: (next: AppearanceSettings) => void;
   onStartHub: (dir: string) => Promise<void>;
   onStopHub: () => Promise<void>;
+  onRestartHub: (dir: string) => Promise<void>;
   onReconnect: () => Promise<void>;
   onClose: () => void;
 }
@@ -38,11 +39,13 @@ export function SettingsModal({
   onChangeAppearance,
   onStartHub,
   onStopHub,
+  onRestartHub,
   onReconnect,
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>("devices");
   const [dir, setDir] = useState(localInfo?.serverDir || "");
+  const [hubBusy, setHubBusy] = useState<null | "starting" | "stopping" | "restarting">(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
@@ -143,16 +146,58 @@ export function SettingsModal({
                     </div>
                   </div>
                   <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                    {localInfo?.managedRunning ? (
-                      <button className="btn btn-danger" onClick={() => void onStopHub()}>
-                        停止 Hub
-                      </button>
+                    {isConnected || localInfo?.managedRunning || localInfo?.hubReachable ? (
+                      <>
+                        <button
+                          className="btn btn-danger"
+                          disabled={hubBusy !== null}
+                          onClick={async () => {
+                            setHubBusy("stopping");
+                            try {
+                              await onStopHub();
+                            } finally {
+                              setHubBusy(null);
+                            }
+                          }}
+                        >
+                          {hubBusy === "stopping" ? "停止中…" : "停止 Hub"}
+                        </button>
+                        <button
+                          className="btn"
+                          disabled={hubBusy !== null}
+                          onClick={async () => {
+                            setHubBusy("restarting");
+                            try {
+                              await onRestartHub(dir);
+                            } finally {
+                              setHubBusy(null);
+                            }
+                          }}
+                        >
+                          {hubBusy === "restarting" ? "重启中…" : "重启"}
+                        </button>
+                      </>
                     ) : (
-                      <button className="btn btn-primary" onClick={() => void onStartHub(dir)}>
-                        启动 Hub
+                      <button
+                        className="btn btn-primary"
+                        disabled={hubBusy !== null}
+                        onClick={async () => {
+                          setHubBusy("starting");
+                          try {
+                            await onStartHub(dir);
+                          } finally {
+                            setHubBusy(null);
+                          }
+                        }}
+                      >
+                        {hubBusy === "starting" ? "启动中…" : "启动 Hub"}
                       </button>
                     )}
-                    <button className="btn" onClick={() => void onReconnect()}>
+                    <button
+                      className="btn"
+                      disabled={hubBusy !== null}
+                      onClick={() => void onReconnect()}
+                    >
                       重连
                     </button>
                   </div>

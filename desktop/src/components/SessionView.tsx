@@ -514,7 +514,7 @@ export function SessionView({
                     >
                       <option value="claude">Claude</option>
                       <option value="codex">Codex</option>
-                      <option value="antigravity">Antigravity (SDK)</option>
+                      <option value="antigravity">Antigravity</option>
                     </select>
                     <button
                       className="btn btn-primary"

@@ -58,6 +58,9 @@ export function loadConfig(): HubConfig {
   const defaultClaude = existsSync(join(home, ".local", "bin", "claude"))
     ? join(home, ".local", "bin", "claude")
     : "claude";
+  const defaultAgy = existsSync(join(home, ".local", "bin", "agy"))
+    ? join(home, ".local", "bin", "agy")
+    : "agy";
   const venvPython = join(home, ".agentote", "venv", "bin", "python");
   const defaultAgyPython = existsSync(venvPython) ? venvPython : "python3";
 
@@ -78,7 +81,7 @@ export function loadConfig(): HubConfig {
     codexBin: process.env.CODEX_BIN || "codex",
     codexSessionsDir:
       process.env.CODEX_SESSIONS_DIR || join(home, ".codex", "sessions"),
-    agyBin: process.env.AGY_BIN || "agy",
+    agyBin: process.env.AGY_BIN || defaultAgy,
     agyPythonBin: process.env.AGY_PYTHON_BIN || defaultAgyPython,
     antigravityBrainDir:
       process.env.ANTIGRAVITY_BRAIN_DIR ||

@@ -17,6 +17,7 @@ import type {
   AppearanceSettings,
   ApprovalDecision,
   ApprovalRequest,
+  ConnectedMobileClient,
   HealthResponse,
   HubEvent,
   HubLocalInfo,
@@ -42,6 +43,7 @@ export function App() {
   const wsRef = useRef<WebSocket | null>(null);
 
   const [modal, setModal] = useState<null | "pair" | "settings">(null);
+  const [mobileClients, setMobileClients] = useState<ConnectedMobileClient[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.sidebarWidth"));
     return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 268;
@@ -296,7 +298,9 @@ export function App() {
       setIsConnected(true);
 
       wsRef.current?.close();
-      const ws = new WebSocket(`ws://127.0.0.1:8787/ws?token=${encodeURIComponent(tok)}`);
+      const ws = new WebSocket(
+        `ws://127.0.0.1:8787/ws?token=${encodeURIComponent(tok)}&client=desktop`
+      );
       wsRef.current = ws;
       ws.onmessage = (msg) => {
         try {
@@ -304,8 +308,14 @@ export function App() {
             type: string;
             session?: SessionSummary;
             event?: HubEvent;
+            mobileClients?: ConnectedMobileClient[];
           };
-          if (frame.type === "session.updated" && frame.session) {
+          if (
+            (frame.type === "hello" || frame.type === "clients.updated") &&
+            Array.isArray(frame.mobileClients)
+          ) {
+            setMobileClients(frame.mobileClients);
+          } else if (frame.type === "session.updated" && frame.session) {
             const updated = frame.session;
             setSessions((prev) => {
               const next = prev.filter((s) => s.id !== updated.id);
@@ -321,6 +331,7 @@ export function App() {
       };
       ws.onclose = () => {
         setIsConnected(false);
+        setMobileClients([]);
       };
     } catch {
       setIsConnected(false);
@@ -330,11 +341,14 @@ export function App() {
   const bootstrap = useCallback(async (customDir?: string) => {
     const info = await startLocalHub(customDir);
     setLocalInfo(info);
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 60; i++) {
       const latest = await getHubLocalInfo();
       setLocalInfo(latest);
       if (latest.hubReachable && latest.token) {
         await connectHub(latest.token);
+        return;
+      }
+      if (i >= 4 && !latest.managedRunning && !latest.hubReachable) {
         return;
       }
       await new Promise((r) => setTimeout(r, 250));
@@ -371,6 +385,7 @@ export function App() {
         width={sidebarWidth}
         deviceName={deviceName}
         isConnected={isConnected}
+        mobileClients={mobileClients}
         username={localInfo?.username || "user"}
         sessions={sessions}
         workspaces={workspaces}
@@ -437,6 +452,7 @@ export function App() {
           pairInfo={pairInfo}
           localInfo={localInfo}
           isConnected={isConnected}
+          mobileClients={mobileClients}
           onPairInfoChange={setPairInfo}
           onBootstrap={() => bootstrap()}
           onClose={() => setModal(null)}
@@ -454,9 +470,21 @@ export function App() {
           onChangeAppearance={setAppearance}
           onStartHub={(dir) => bootstrap(dir)}
           onStopHub={async () => {
+            wsRef.current?.close();
             const info = await stopLocalHub();
             setLocalInfo(info);
             setIsConnected(false);
+            setHealth(null);
+            setMobileClients([]);
+          }}
+          onRestartHub={async (dir) => {
+            wsRef.current?.close();
+            await stopLocalHub();
+            setIsConnected(false);
+            setHealth(null);
+            setMobileClients([]);
+            await new Promise((r) => setTimeout(r, 250));
+            await bootstrap(dir);
           }}
           onReconnect={() => connectHub()}
           onClose={() => setModal(null)}

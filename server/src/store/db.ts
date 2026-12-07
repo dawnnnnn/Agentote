@@ -102,6 +102,15 @@ export class HubStore {
   }
 
   upsertSession(session: Omit<SessionSummary, "pendingApprovalCount">): SessionSummary {
+    const existingByExt = session.externalId
+      ? this.db
+          .query<{ id: string }, [string, string]>(
+            "SELECT id FROM sessions WHERE agent = ? AND external_id = ? LIMIT 1"
+          )
+          .get(session.agent, session.externalId)
+      : null;
+    const targetId = existingByExt ? existingByExt.id : session.id;
+
     const stmt = this.db.prepare(`
       INSERT INTO sessions (
         id, external_id, agent, title, cwd, branch, model, status,
@@ -124,7 +133,7 @@ export class HubStore {
     `);
 
     stmt.run({
-      $id: session.id,
+      $id: targetId,
       $externalId: session.externalId,
       $agent: session.agent,
       $title: session.title,
@@ -139,7 +148,7 @@ export class HubStore {
       $updatedAt: session.updatedAt,
     });
 
-    return this.getSession(session.id)!;
+    return this.getSession(targetId)!;
   }
 
   updateSessionFields(

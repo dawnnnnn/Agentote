@@ -236,6 +236,36 @@ fn start_local_hub(state: State<'_, HubState>, custom_server_dir: Option<String>
     get_hub_local_info(state)
 }
 
+#[cfg(not(target_os = "windows"))]
+fn kill_port_8787_listeners(logs: &Arc<Mutex<String>>) {
+    if let Ok(output) = Command::new("lsof")
+        .args(["-tiTCP:8787", "-sTCP:LISTEN"])
+        .output()
+    {
+        let pids = String::from_utf8_lossy(&output.stdout);
+        for pid in pids.split_whitespace() {
+            if !pid.is_empty() {
+                append_log(logs, &format!("[Agentote] Stopping Hub process PID {}", pid));
+                let _ = Command::new("kill").args(["-TERM", pid]).status();
+            }
+        }
+        for _ in 0..10 {
+            if !is_port_open(8787) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for pid in pids.split_whitespace() {
+            if !pid.is_empty() {
+                let _ = Command::new("kill").args(["-KILL", pid]).status();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn kill_port_8787_listeners(_logs: &Arc<Mutex<String>>) {}
+
 #[tauri::command]
 fn stop_local_hub(state: State<'_, HubState>) -> HubLocalInfo {
     if let Ok(mut guard) = state.child.lock() {
@@ -243,6 +273,9 @@ fn stop_local_hub(state: State<'_, HubState>) -> HubLocalInfo {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+    if is_port_open(8787) {
+        kill_port_8787_listeners(&state.logs);
     }
     get_hub_local_info(state)
 }

@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import type { HubApi } from "../api";
 import type {
   ArtifactItem,
+  ConnectedMobileClient,
   FileBrowserResult,
   HealthResponse,
   HubLocalInfo,
@@ -16,6 +17,7 @@ export function PairPhoneModal({
   pairInfo,
   localInfo,
   isConnected,
+  mobileClients,
   onPairInfoChange,
   onBootstrap,
   onClose,
@@ -24,6 +26,7 @@ export function PairPhoneModal({
   pairInfo: PairInfoResponse | null;
   localInfo: HubLocalInfo | null;
   isConnected: boolean;
+  mobileClients: ConnectedMobileClient[];
   onPairInfoChange: (next: PairInfoResponse) => void;
   onBootstrap: () => Promise<void>;
   onClose: () => void;
@@ -31,6 +34,7 @@ export function PairPhoneModal({
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
   const [tunnelEnabled, setTunnelEnabled] = useState(false);
+  const [tunnelProvider, setTunnelProvider] = useState<string | null>(null);
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tunnelError, setTunnelError] = useState<string | null>(null);
 
@@ -48,9 +52,16 @@ export function PairPhoneModal({
     if (!isConnected) return;
     void api
       .tunnelStatus()
-      .then((res) => setTunnelEnabled(Boolean(res.enabled)))
+      .then((res) => {
+        setTunnelEnabled(Boolean(res.enabled));
+        setTunnelProvider(res.provider ?? null);
+      })
       .catch(() => {});
-  }, [api, isConnected]);
+    void api
+      .pairInfo()
+      .then(onPairInfoChange)
+      .catch(() => {});
+  }, [api, isConnected, onPairInfoChange]);
 
   const toggleTunnel = async () => {
     setTunnelBusy(true);
@@ -59,6 +70,7 @@ export function PairPhoneModal({
       const nextEnabled = !tunnelEnabled;
       const res = await api.setTunnel(nextEnabled);
       setTunnelEnabled(Boolean(res.enabled));
+      setTunnelProvider(res.provider ?? null);
       const nextPair = await api.pairInfo();
       onPairInfoChange(nextPair);
     } catch (err) {
@@ -84,6 +96,28 @@ export function PairPhoneModal({
             完成
           </button>
         </div>
+
+        {mobileClients.length > 0 && (
+          <div
+            style={{
+              width: "100%",
+              padding: "10px 12px",
+              borderRadius: 10,
+              background: "rgba(34, 197, 94, 0.14)",
+              border: "1px solid rgba(34, 197, 94, 0.35)",
+              color: "#4ade80",
+              fontSize: 12.5,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <span className="status-dot" style={{ background: "var(--success)", flexShrink: 0 }} />
+            <span>
+              <strong>手机已连接</strong>：{mobileClients.map((c) => c.name).join("、")}
+            </span>
+          </div>
+        )}
 
         {!isConnected && (
           <div
@@ -115,7 +149,7 @@ export function PairPhoneModal({
           使用 iPhone / iPad 上的 Agentote 扫码即可自动配对。
           <br />
           {tunnelEnabled
-            ? "当前已开启 Cloudflare 公网隧道，手机在任意网络下均可扫码连接。"
+            ? `当前已开启公网隧道${tunnelProvider === "pinggy" ? " (Pinggy)" : tunnelProvider === "cloudflared" ? " (Cloudflare)" : ""}，手机在任意网络下均可扫码连接。`
             : "请确保手机与电脑在同一 Wi-Fi，或开启下方公网穿透。"}
         </div>
 
@@ -133,9 +167,13 @@ export function PairPhoneModal({
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <div>
-              <div style={{ fontWeight: 500 }}>公网地址配对 (Cloudflare Tunnel)</div>
+              <div style={{ fontWeight: 500 }}>公网地址配对 (公网穿透)</div>
               <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                {tunnelEnabled ? "已开启，无需域名与服务器" : "兼容 Clash/Stash，外网直接扫码连接"}
+                {tunnelEnabled
+                  ? tunnelProvider === "pinggy"
+                    ? "已通过 Pinggy (443) 穿透（免费隧道约 60 分钟有效期）"
+                    : "已开启 Cloudflare 穿透，无需域名与服务器"
+                  : "兼容 Clash/Stash，外网直接扫码连接"}
               </div>
             </div>
             <button

@@ -60,6 +60,7 @@ final class HubClient {
     var token: String
 
     private var webSocketTask: URLSessionWebSocketTask?
+    private var pingTask: Task<Void, Never>?
     private let session: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
@@ -183,6 +184,7 @@ final class HubClient {
     // MARK: - WebSocket
 
     func connectWebSocket(
+        clientName: String = "iPhone / iPad",
         onFrame: @escaping @Sendable (WSServerFrame) -> Void,
         onDisconnect: @escaping @Sendable () -> Void
     ) {
@@ -190,15 +192,20 @@ final class HubClient {
         let trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let wsBase = trimmed
-            .replacingOccurrences(of: "https://", with: "wss://")
-            .replacingOccurrences(of: "http://", with: "ws://")
+            .replacingOccurrences(of: "https://", with: "wss://", options: .caseInsensitive)
+            .replacingOccurrences(of: "http://", with: "ws://", options: .caseInsensitive)
         guard var comps = URLComponents(string: wsBase + "/ws") else { return }
-        comps.queryItems = [URLQueryItem(name: "token", value: token)]
+        comps.queryItems = [
+            URLQueryItem(name: "token", value: token),
+            URLQueryItem(name: "client", value: "mobile"),
+            URLQueryItem(name: "name", value: clientName),
+        ]
         guard let url = comps.url else { return }
 
         let task = session.webSocketTask(with: url)
         self.webSocketTask = task
         task.resume()
+        startPingLoop(for: task)
         receiveLoop(task: task, onFrame: onFrame, onDisconnect: onDisconnect)
     }
 
@@ -214,8 +221,21 @@ final class HubClient {
     }
 
     func disconnectWebSocket() {
+        pingTask?.cancel()
+        pingTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
+    }
+
+    private func startPingLoop(for task: URLSessionWebSocketTask) {
+        pingTask?.cancel()
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(25))
+                guard !Task.isCancelled, self?.webSocketTask === task else { break }
+                task.send(.string("{\"type\":\"ping\"}")) { _ in }
+            }
+        }
     }
 
     private func receiveLoop(

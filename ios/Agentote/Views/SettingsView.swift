@@ -13,6 +13,37 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    HStack(spacing: 12) {
+                        if store.isConnecting || isTesting {
+                            ProgressView()
+                        } else {
+                            Image(systemName: store.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .font(.title3)
+                                .foregroundStyle(store.isConnected ? DeckTheme.success : (store.connectionError != nil ? DeckTheme.danger : DeckTheme.attention))
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(
+                                (store.isConnecting || isTesting)
+                                    ? "Connecting to Hub..."
+                                    : (store.isConnected ? "Connected to \(store.deviceDisplayName)" : "Not Connected")
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(store.isConnected ? DeckTheme.success : .primary)
+
+                            Text(store.connectionError ?? store.hubURL)
+                                .font(.caption)
+                                .foregroundStyle(store.connectionError != nil ? DeckTheme.danger : .secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Status")
+                }
+
+                Section {
                     Button {
                         showScanner = true
                     } label: {
@@ -51,9 +82,12 @@ struct SettingsView: View {
                         HStack {
                             Text("Test & Connect")
                             Spacer()
-                            if isTesting {
+                            if isTesting || store.isConnecting {
                                 ProgressView()
                             } else if store.isConnected {
+                                Text("Connected")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DeckTheme.success)
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(DeckTheme.success)
                             }

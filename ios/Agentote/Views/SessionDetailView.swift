@@ -37,7 +37,15 @@ struct SessionDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let model = session.model {
+                if store.loadingSessionIds.contains(session.id) {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("Syncing")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let model = session.model {
                     Text(model)
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
@@ -50,20 +58,58 @@ struct SessionDetailView: View {
 
             Divider()
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(entries) { entry in
-                            TimelineRowView(entry: entry)
-                                .id(entry.id)
+            if entries.isEmpty && store.loadingSessionIds.contains(session.id) {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Syncing session...")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if entries.isEmpty, let loadErr = store.sessionLoadError[session.id] {
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.title3)
+                        .foregroundStyle(DeckTheme.attention)
+                    Text("Failed to sync session")
+                        .font(.subheadline.weight(.medium))
+                    Text(loadErr)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Button("Retry") {
+                        Task { await store.openSession(session.id) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        if entries.isEmpty {
+                            Text("No messages yet")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 48)
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                ForEach(entries) { entry in
+                                    TimelineRowView(entry: entry)
+                                        .id(entry.id)
+                                }
+                            }
+                            .padding(16)
                         }
                     }
-                    .padding(16)
-                }
-                .onChange(of: entries.count) { _, _ in
-                    if let lastId = entries.last?.id {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(lastId, anchor: .bottom)
+                    .onChange(of: entries.count) { _, _ in
+                        if let lastId = entries.last?.id {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo(lastId, anchor: .bottom)
+                            }
                         }
                     }
                 }
@@ -119,6 +165,11 @@ struct SessionDetailView: View {
                         .controlSize(.small)
 
                     Menu {
+                        Button {
+                            Task { await takeOver(with: .antigravity) }
+                        } label: {
+                            Label("Take Over with Antigravity", systemImage: "bolt.fill")
+                        }
                         Button {
                             Task { await takeOver(with: .claude) }
                         } label: {

@@ -60,7 +60,13 @@ export interface PairInfoResponse {
 export interface TunnelStatusResponse {
   enabled: boolean;
   url: string | null;
-  error?: string;
+  provider?: "cloudflared" | "pinggy" | "custom" | null;
+  error?: string | null;
+}
+
+export interface ConnectedMobileClient {
+  name: string;
+  connectedAt: string;
 }
 
 export interface WorkspaceOption {

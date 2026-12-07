@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { parseClaudeStreamLine } from "../src/adapters/claude";
 import { parseCodexFrame } from "../src/adapters/codex";
-import { parseAntigravityTranscriptLine } from "../src/adapters/antigravity";
+import {
+  parseAgyCliStreamLine,
+  parseAntigravityTranscriptLine,
+} from "../src/adapters/antigravity";
 import {
   buildPairingUri,
   encodeQrMatrix,
@@ -231,5 +234,44 @@ describe("QR pairing encoder", () => {
       utun6: [{ address: "100.88.12.34", netmask: "255.255.255.255", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "100.88.12.34/32" }],
     });
     expect(withTailscale).toBe("100.88.12.34");
+  });
+});
+
+describe("AntigravityAdapter agy CLI stream-json parser", () => {
+  test("parses init, agent_response delta, and result events", () => {
+    const initEv = parseAgyCliStreamLine(
+      JSON.stringify({ event: "init", conversation_id: "conv_123", init: { cwd: "/tmp" } })
+    );
+    expect(initEv?.conversationId).toBe("conv_123");
+    expect(initEv?.events).toHaveLength(0);
+
+    const deltaEv = parseAgyCliStreamLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "conv_123",
+          step_index: 1,
+          state: "ACTIVE",
+          step_type: "agent_response",
+          text_delta: "Hello",
+        },
+      })
+    );
+    expect(deltaEv?.conversationId).toBe("conv_123");
+    expect(deltaEv?.events).toEqual([{ type: "message.delta", payload: { text: "Hello" } }]);
+
+    const resEv = parseAgyCliStreamLine(
+      JSON.stringify({
+        event: "result",
+        result: {
+          conversation_id: "conv_123",
+          status: "SUCCESS",
+          response: "Hello world\n",
+        },
+      })
+    );
+    expect(resEv?.done).toBe(true);
+    expect(resEv?.isError).toBe(false);
+    expect(resEv?.events).toEqual([{ type: "message.done", payload: { text: "Hello world" } }]);
   });
 });

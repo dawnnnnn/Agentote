@@ -120,6 +120,110 @@ export function parseAntigravityTranscriptLine(line: string): ParsedAntigravityE
   return out;
 }
 
+export interface ParsedAgyCliEvent {
+  conversationId?: string;
+  events: Array<{ type: HubEventType; payload: Record<string, unknown> }>;
+  done?: boolean;
+  isError?: boolean;
+  errorMessage?: string;
+  responsePreview?: string;
+}
+
+/**
+ * Pure parser for `agy --output-format stream-json` NDJSON output lines.
+ */
+export function parseAgyCliStreamLine(line: string): ParsedAgyCliEvent | null {
+  const trimmed = line.trim();
+  if (!trimmed || !trimmed.startsWith("{")) return null;
+
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const evType = String(obj.event || "");
+  const conversationId =
+    typeof obj.conversation_id === "string" && obj.conversation_id
+      ? obj.conversation_id
+      : undefined;
+  const events: Array<{ type: HubEventType; payload: Record<string, unknown> }> = [];
+
+  if (evType === "init") {
+    return { conversationId, events };
+  }
+
+  if (evType === "step_update" && obj.step_update && typeof obj.step_update === "object") {
+    const su = obj.step_update as Record<string, unknown>;
+    const stepType = String(su.step_type || "");
+    const convId =
+      typeof su.conversation_id === "string" && su.conversation_id
+        ? su.conversation_id
+        : conversationId;
+
+    if (stepType === "agent_response" && typeof su.text_delta === "string" && su.text_delta.length > 0) {
+      events.push({ type: "message.delta", payload: { text: su.text_delta } });
+    } else if (
+      (stepType === "thinking" || stepType === "thought") &&
+      typeof su.text_delta === "string" &&
+      su.text_delta.length > 0
+    ) {
+      events.push({ type: "thinking.delta", payload: { text: su.text_delta } });
+    } else if (stepType === "tool_call" || stepType === "tool_use") {
+      const toolUseId = String(su.tool_call_id || su.id || `agy_cli_tool_${su.step_index ?? 0}`);
+      const name = String(su.tool_name || su.name || "tool");
+      const status = String(su.state || "").toUpperCase() === "DONE" ? "done" : "running";
+      events.push({
+        type: "tool.call",
+        payload: {
+          toolUseId,
+          name,
+          input: (su.args as Record<string, unknown>) ?? {},
+          status,
+          ...(typeof su.output === "string" ? { output: su.output } : {}),
+        },
+      });
+    }
+    return { conversationId: convId, events };
+  }
+
+  if (evType === "result" && obj.result && typeof obj.result === "object") {
+    const res = obj.result as Record<string, unknown>;
+    const convId =
+      typeof res.conversation_id === "string" && res.conversation_id
+        ? res.conversation_id
+        : conversationId;
+    const status = String(res.status || "").toUpperCase();
+    const isError = status === "ERROR" || Boolean(res.error);
+    const errorMessage = typeof res.error === "string" ? res.error : undefined;
+    const response = typeof res.response === "string" ? res.response.trimEnd() : "";
+
+    if (isError) {
+      events.push({
+        type: "error",
+        payload: { message: errorMessage || "agy CLI turn failed" },
+      });
+    } else if (response) {
+      events.push({
+        type: "message.done",
+        payload: { text: response },
+      });
+    }
+
+    return {
+      conversationId: convId,
+      events,
+      done: true,
+      isError,
+      errorMessage,
+      responsePreview: response ? response.slice(0, 140) : undefined,
+    };
+  }
+
+  return null;
+}
+
 interface SyncCursor {
   lineCount: number;
   mtimeMs: number;
@@ -134,8 +238,11 @@ export class AntigravityAdapter implements AgentAdapter {
   readonly kind = "antigravity" as const;
   private readonly cursors = new Map<string, SyncCursor>();
   private readonly sdkWorkers = new Map<string, SdkWorkerState>();
+  private readonly cliProcs = new Map<string, Subprocess<"ignore", "pipe", "pipe">>();
+  private readonly cliConvIds = new Map<string, string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private sdkAvailable = false;
+  private cliAvailable = false;
 
   constructor(
     private readonly config: HubConfig,
@@ -148,6 +255,20 @@ export class AntigravityAdapter implements AgentAdapter {
 
   private get canResumeNatively(): boolean {
     return this.sdkAvailable && Boolean(this.config.geminiApiKey);
+  }
+
+  private async isCliInstalled(): Promise<{ ok: boolean; version?: string }> {
+    try {
+      const proc = Bun.spawn([this.config.agyBin, "--version"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = (await new Response(proc.stdout).text()).trim();
+      const code = await proc.exited;
+      return { ok: code === 0, version: out || undefined };
+    } catch {
+      return { ok: false };
+    }
   }
 
   private async isSdkInstalled(): Promise<{ ok: boolean; version?: string }> {
@@ -169,7 +290,8 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async start(): Promise<void> {
-    const sdk = await this.isSdkInstalled();
+    const [cli, sdk] = await Promise.all([this.isCliInstalled(), this.isSdkInstalled()]);
+    this.cliAvailable = cli.ok;
     this.sdkAvailable = sdk.ok;
     await this.syncBrainDirectory();
     this.pollTimer = setInterval(() => {
@@ -182,6 +304,14 @@ export class AntigravityAdapter implements AgentAdapter {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    for (const [, proc] of this.cliProcs) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    this.cliProcs.clear();
     for (const [, state] of this.sdkWorkers) {
       try {
         state.proc.kill("SIGTERM");
@@ -194,30 +324,65 @@ export class AntigravityAdapter implements AgentAdapter {
 
   async health(): Promise<AdapterHealth> {
     const hasBrainDir = existsSync(this.config.antigravityBrainDir);
-    const sdk = await this.isSdkInstalled();
+    const [cli, sdk] = await Promise.all([this.isCliInstalled(), this.isSdkInstalled()]);
     const hasLs = Boolean(
       this.config.antigravityLsAddress && this.config.antigravityCsrfToken
     );
 
     const modes: string[] = [];
+    if (cli.ok) modes.push("agy-cli (interactive)");
     if (sdk.ok) modes.push("python-sdk (interactive)");
     if (hasBrainDir) modes.push("desktop-transcript-sync");
     if (hasLs) modes.push("conversation-service");
 
     return {
       kind: "antigravity",
-      available: sdk.ok || hasBrainDir || hasLs,
+      available: cli.ok || sdk.ok || hasBrainDir || hasLs,
       mode: modes.join(" + ") || "unavailable",
-      version: sdk.version ? `sdk ${sdk.version}` : undefined,
-      detail: sdk.ok
-        ? `Python SDK ready (${this.config.agyPythonBin})`
-        : hasBrainDir
-          ? `Watching ${this.config.antigravityBrainDir}`
-          : "Antigravity not configured",
+      version: cli.version || (sdk.version ? `sdk ${sdk.version}` : undefined),
+      detail: cli.ok
+        ? `agy CLI ready (${this.config.agyBin})`
+        : sdk.ok
+          ? `Python SDK ready (${this.config.agyPythonBin})`
+          : hasBrainDir
+            ? `Watching ${this.config.antigravityBrainDir}`
+            : "Antigravity not configured",
     };
   }
 
   async createSession(input: CreateSessionInput): Promise<SessionSummary> {
+    const cli = await this.isCliInstalled();
+    if (cli.ok) {
+      this.cliAvailable = true;
+      const now = new Date().toISOString();
+      const id = `agy_cli_${randomUUID()}`;
+      const branch = await getGitBranch(input.cwd);
+      const title =
+        input.title?.trim() ||
+        (input.prompt ? input.prompt.slice(0, 48) : "Antigravity Session");
+
+      const session = this.callbacks.upsertSession({
+        id,
+        externalId: id,
+        agent: "antigravity",
+        title,
+        cwd: input.cwd,
+        branch,
+        model: input.model,
+        status: input.prompt ? "running" : "idle",
+        readOnly: false,
+        lastMessagePreview: input.prompt?.slice(0, 120),
+        changedFilesCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      if (input.prompt?.trim()) {
+        await this.sendMessage(session, input.prompt.trim());
+      }
+      return session;
+    }
+
     const sdk = await this.isSdkInstalled();
     if (sdk.ok) {
       const now = new Date().toISOString();
@@ -305,9 +470,14 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async sendMessage(session: SessionSummary, text: string): Promise<void> {
+    if (session.id.startsWith("agy_cli_")) {
+      await this.runAgyCliTurn(session, text);
+      return;
+    }
+
     if (session.readOnly) {
       throw new Error(
-        "Desktop Antigravity mirror sessions are read-only. Use Take Over or start a new Antigravity SDK session."
+        "Desktop Antigravity mirror sessions are read-only. Use Take Over or start a new Antigravity session."
       );
     }
 
@@ -323,6 +493,121 @@ export class AntigravityAdapter implements AgentAdapter {
     await worker.proc.stdin.flush();
   }
 
+  private async runAgyCliTurn(session: SessionSummary, text: string): Promise<void> {
+    const existingProc = this.cliProcs.get(session.id);
+    if (existingProc && existingProc.exitCode === null) {
+      try {
+        existingProc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+
+    this.callbacks.emitEvent(session.id, "message.user", { text });
+    this.callbacks.updateSession(session.id, {
+      status: "running",
+      lastMessagePreview: text.slice(0, 120),
+    });
+    this.callbacks.emitEvent(session.id, "session.status", { status: "running" });
+
+    const convId = this.cliConvIds.get(session.id) || session.externalId;
+    const args: string[] = ["--output-format", "stream-json", "--dangerously-skip-permissions"];
+    if (convId && !convId.startsWith("agy_cli_")) {
+      args.push("--resume", convId);
+    }
+    if (session.model) {
+      args.push("--model", session.model);
+    }
+    args.push("-p", text);
+
+    const proc = Bun.spawn([this.config.agyBin, ...args], {
+      cwd: session.cwd,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    this.cliProcs.set(session.id, proc);
+
+    void this.pumpCliStdout(session.id, proc);
+    void this.pumpCliStderr(session.id, proc);
+  }
+
+  private async pumpCliStdout(
+    sessionId: string,
+    proc: Subprocess<"ignore", "pipe", "pipe">
+  ): Promise<void> {
+    const reader = proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let sawResult = false;
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 1);
+          const parsed = parseAgyCliStreamLine(line);
+          if (!parsed) continue;
+
+          if (parsed.conversationId) {
+            this.cliConvIds.set(sessionId, parsed.conversationId);
+            this.callbacks.updateSession(sessionId, { externalId: parsed.conversationId });
+          }
+
+          for (const ev of parsed.events) {
+            this.callbacks.emitEvent(sessionId, ev.type, ev.payload);
+          }
+
+          if (parsed.done) {
+            sawResult = true;
+            const nextStatus = parsed.isError ? "error" : "idle";
+            this.callbacks.updateSession(sessionId, {
+              status: nextStatus,
+              ...(parsed.responsePreview ? { lastMessagePreview: parsed.responsePreview } : {}),
+            });
+            this.callbacks.emitEvent(sessionId, "session.status", { status: nextStatus });
+          }
+        }
+      }
+    } catch {
+      // ignore stream close
+    } finally {
+      const code = await proc.exited;
+      if (this.cliProcs.get(sessionId) === proc) {
+        this.cliProcs.delete(sessionId);
+      }
+      if (!sawResult) {
+        const nextStatus = code === 0 ? "idle" : "error";
+        this.callbacks.updateSession(sessionId, { status: nextStatus });
+        this.callbacks.emitEvent(sessionId, "session.status", { status: nextStatus });
+      }
+    }
+  }
+
+  private async pumpCliStderr(
+    sessionId: string,
+    proc: Subprocess<"ignore", "pipe", "pipe">
+  ): Promise<void> {
+    const reader = proc.stderr.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const msg = decoder.decode(value, { stream: true }).trim();
+        if (msg && /error:|failed/i.test(msg)) {
+          this.callbacks.emitEvent(sessionId, "error", { message: msg });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   async respondApproval(
     _session: SessionSummary,
     _approval: ApprovalRequest,
@@ -332,6 +617,18 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async cancel(session: SessionSummary): Promise<void> {
+    const cliProc = this.cliProcs.get(session.id);
+    if (cliProc && cliProc.exitCode === null) {
+      try {
+        cliProc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      this.cliProcs.delete(session.id);
+      this.callbacks.updateSession(session.id, { status: "idle" });
+      this.callbacks.emitEvent(session.id, "session.status", { status: "idle" });
+      return;
+    }
     const worker = this.sdkWorkers.get(session.id);
     if (!worker) return;
     worker.proc.stdin.write(`${JSON.stringify({ type: "cancel" })}\n`);

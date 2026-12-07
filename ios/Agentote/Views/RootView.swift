@@ -163,6 +163,19 @@ struct RootView: View {
                             }
                         }
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showSettings = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(store.isConnected ? DeckTheme.success : (store.isConnecting ? DeckTheme.attention : DeckTheme.danger))
+                                    .frame(width: 7, height: 7)
+                                Text(store.isConnecting ? "Connecting" : (store.isConnected ? store.deviceDisplayName : "Offline"))
+                                    .font(.caption.weight(.medium))
+                            }
+                        }
+                    }
                 }
             }
         }

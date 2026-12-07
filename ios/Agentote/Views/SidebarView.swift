@@ -32,22 +32,40 @@ struct SidebarView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 20)
 
-                        HStack(spacing: 10) {
-                            Circle()
-                                .fill(store.isConnected ? DeckTheme.success : (store.token.isEmpty ? Color.secondary : DeckTheme.attention))
-                                .frame(width: 8, height: 8)
-                            Text(store.deviceDisplayName)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer()
-                            if store.isConnected {
-                                Text("Online")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                        Button {
+                            onOpenSettings()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(store.isConnected ? DeckTheme.success : (store.isConnecting ? DeckTheme.attention : (store.token.isEmpty ? Color.secondary : DeckTheme.danger)))
+                                    .frame(width: 8, height: 8)
+                                Text(store.deviceDisplayName)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if store.isConnecting {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                } else if store.isConnected {
+                                    Text("Connected")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(DeckTheme.success)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(DeckTheme.success.opacity(0.14), in: Capsule())
+                                } else {
+                                    Text("Offline")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(store.token.isEmpty ? Color.secondary : DeckTheme.danger)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background((store.token.isEmpty ? Color.secondary : DeckTheme.danger).opacity(0.14), in: Capsule())
+                                }
                             }
+                            .padding(.horizontal, 20)
                         }
-                        .padding(.horizontal, 20)
+                        .buttonStyle(.plain)
 
                         Button {
                             onOpenSettings()

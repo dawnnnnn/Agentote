@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @Observable
 @MainActor
@@ -15,6 +16,9 @@ final class AppStore {
     }
 
     var isConnected = false
+    var isConnecting = false
+    var loadingSessionIds: Set<String> = []
+    var sessionLoadError: [String: String] = [:]
     var connectionError: String?
     var health: HealthResponse?
     var sessions: [SessionSummary] = []
@@ -94,7 +98,9 @@ final class AppStore {
     func reconnect() async {
         reconnectTask?.cancel()
         client = HubClient(baseURLString: hubURL, token: token)
+        isConnecting = true
         connectionError = nil
+        defer { isConnecting = false }
 
         do {
             let h = try await client.fetchHealth()
@@ -125,6 +131,10 @@ final class AppStore {
 
     func openSession(_ sessionId: String) async {
         selectedSessionId = sessionId
+        loadingSessionIds.insert(sessionId)
+        sessionLoadError[sessionId] = nil
+        defer { loadingSessionIds.remove(sessionId) }
+
         let afterSeq = lastSeqBySession[sessionId] ?? 0
         do {
             let events = try await client.fetchEvents(sessionId: sessionId, afterSeq: afterSeq)
@@ -133,6 +143,7 @@ final class AppStore {
             }
             client.subscribe(sessionId: sessionId, afterSeq: lastSeqBySession[sessionId] ?? 0)
         } catch {
+            sessionLoadError[sessionId] = error.localizedDescription
             connectionError = error.localizedDescription
         }
     }
@@ -204,6 +215,7 @@ final class AppStore {
 
     private func startWebSocket() {
         client.connectWebSocket(
+            clientName: UIDevice.current.name,
             onFrame: { [weak self] frame in
                 Task { @MainActor [weak self] in
                     guard let self else { return }

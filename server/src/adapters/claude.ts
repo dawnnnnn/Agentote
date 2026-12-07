@@ -365,7 +365,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // Don't overwrite an actively running Agentote-spawned process
     if (this.active.has(sessionId)) return;
 
-    this.callbacks.upsertSession({
+    const upserted = this.callbacks.upsertSession({
       id: sessionId,
       externalId,
       agent: "claude",
@@ -381,10 +381,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       updatedAt: lastTs,
     });
 
+    const targetSessionId = upserted.id;
     // Only emit events if this session has no events yet (avoid duplicating on poll)
-    if (this.callbacks.hasEvents?.(sessionId)) return;
+    if (this.callbacks.hasEvents?.(targetSessionId)) return;
     for (const ev of importedEvents) {
-      this.callbacks.emitEvent(sessionId, ev.type, ev.payload, ev.ts);
+      this.callbacks.emitEvent(targetSessionId, ev.type, ev.payload, ev.ts);
     }
   }
 
