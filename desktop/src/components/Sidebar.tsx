@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import {
+  Clock,
   Folder,
   FolderOpen,
   PanelLeftClose,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Smartphone,
   SquarePen,
+  X,
 } from "lucide-react";
 import type { ConnectedMobileClient, HostProfile, SessionSummary, WorkspaceOption } from "../types";
 import { AgentIcon } from "./AgentIcon";
@@ -73,6 +76,26 @@ export function Sidebar({
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [viewMode, setViewMode] = useState<"grouped" | "recent">(() => {
+    const saved = localStorage.getItem("agentote.sidebarViewMode");
+    return saved === "recent" ? "recent" : "grouped";
+  });
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const recentSessions = useMemo(() => {
+    const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    if (!normalizedQuery) return sorted;
+    return sorted.filter((s) => {
+      const proj = s.cwd.split(/[/\\]/).filter(Boolean).pop() || "";
+      return (
+        s.title.toLowerCase().includes(normalizedQuery) ||
+        proj.toLowerCase().includes(normalizedQuery) ||
+        s.agent.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [sessions, normalizedQuery]);
 
   const groups = useMemo<ProjectGroup[]>(() => {
     const map = new Map<string, SessionSummary[]>();
@@ -184,22 +207,126 @@ export function Sidebar({
 
         <div className="section-header">
           <span>项目与会话</span>
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", fontVariantNumeric: "tabular-nums" }}>
-            {sessions.length}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              className="icon-btn"
+              title={viewMode === "grouped" ? "切换为按最近活跃排序" : "切换为按项目分组"}
+              onClick={() => {
+                const next = viewMode === "grouped" ? "recent" : "grouped";
+                setViewMode(next);
+                localStorage.setItem("agentote.sidebarViewMode", next);
+              }}
+              style={{ color: viewMode === "recent" ? "var(--accent)" : undefined }}
+            >
+              {viewMode === "grouped" ? <Folder size={13} /> : <Clock size={13} />}
+            </button>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", fontVariantNumeric: "tabular-nums" }}>
+              {sessions.length}
+            </span>
+          </div>
         </div>
 
-        {groups.length === 0 ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "5px 10px",
+            margin: "2px 4px 8px",
+            borderRadius: 10,
+            background: "var(--bg-card)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <Search size={13} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="搜索会话或项目…"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              border: "none",
+              outline: "none",
+              background: "transparent",
+              color: "var(--text-primary)",
+              fontSize: 12,
+            }}
+          />
+          {searchQuery && (
+            <button className="icon-btn" onClick={() => setSearchQuery("")} title="清空">
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        {viewMode === "recent" ? (
+          recentSessions.length === 0 ? (
+            <div style={{ padding: "6px 10px", fontSize: 12, color: "var(--text-muted)" }}>
+              {normalizedQuery ? "无匹配会话" : "暂无会话"}
+            </div>
+          ) : (
+            recentSessions.map((s) => {
+              const projName = s.cwd.split(/[/\\]/).filter(Boolean).pop() || "";
+              return (
+                <button
+                  key={s.id}
+                  className={`session-item ${s.id === selectedSessionId ? "active" : ""}`}
+                  onClick={() => onSelectSession(s.id)}
+                  title={`${projName} · ${s.title}`}
+                >
+                  <AgentIcon agent={s.agent} size={14} />
+                  <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                    <div className="truncate">{s.title}</div>
+                    {projName && (
+                      <div className="truncate" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                        {projName}
+                      </div>
+                    )}
+                  </div>
+                  {(s.status === "waiting_approval" || s.pendingApprovalCount > 0) && (
+                    <span className="status-dot" style={{ background: "var(--warning)" }} />
+                  )}
+                  {s.status === "running" && (
+                    <span className="status-dot" style={{ background: "var(--agy)" }} />
+                  )}
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: "var(--text-muted)",
+                      fontVariantNumeric: "tabular-nums",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {formatRelativeTime(s.updatedAt)}
+                  </span>
+                </button>
+              );
+            })
+          )
+        ) : groups.length === 0 ? (
           <div style={{ padding: "6px 10px", fontSize: 12, color: "var(--text-muted)" }}>
             暂无项目，点击上方启动 Hub 或新建会话
           </div>
         ) : (
-          groups.map((group) => {
+          groups
+            .map((group) => {
+              if (!normalizedQuery) return group;
+              const matchProj = group.name.toLowerCase().includes(normalizedQuery);
+              const filtered = matchProj
+                ? group.sessions
+                : group.sessions.filter((s) => s.title.toLowerCase().includes(normalizedQuery));
+              if (!matchProj && filtered.length === 0) return null;
+              return { ...group, sessions: filtered };
+            })
+            .filter((g): g is ProjectGroup => g !== null)
+            .map((group) => {
             const isOpen =
-              expanded[group.cwd] ??
-              (group.sessions.length > 0 &&
-                groups.findIndex((g) => g.sessions.length > 0) ===
-                  groups.indexOf(group));
+              normalizedQuery.length > 0 ||
+              (expanded[group.cwd] ??
+                (group.sessions.length > 0 &&
+                  groups.findIndex((g) => g.sessions.length > 0) ===
+                    groups.indexOf(group)));
             const limit = showAll[group.cwd] ? group.sessions.length : 8;
             const visible = group.sessions.slice(0, limit);
             const remaining = group.sessions.length - visible.length;

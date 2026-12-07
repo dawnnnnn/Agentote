@@ -150,3 +150,46 @@ interface HostProfile {
 3. **防火墙放行**：
    - 在云厂商安全组放行 `80` 和 `443` 端口。
 4. **在 Agentote 桌面端填写你的 `https://relay.yourdomain.com`** 即可永久使用。
+
+
+---
+
+## 七、v0.4 交互体验与设置优化计划（M5–M7）
+
+> 借鉴 OrZen 与 Agents-Anywhere 的高频交互与设置能力（不含推送偏好设置与历史配对设备管理），拆分为三个可独立交付的迭代：
+
+| 阶段 | 优先级 | 核心内容 | 涉及端 | 预计工作量 |
+| :--- | :--- | :--- | :--- | :--- |
+| **M5** | **P1** | 按会话保留草稿 + 侧边栏分组/活跃排序与搜索 + 设置页 Hub 运行日志 | Desktop / iOS | 1–2 天 |
+| **M6** | **P1** | 输入框 `@` 文件引用联想 & `/` 快捷命令 + 记忆窗口大小位置 + 中英文切换 | Desktop / iOS | 2 天 |
+| **M7** | **P2** | 图片/截图附件发送 + 单轮耗时/Token 展示 + 设置页用量与额度面板 | Server / Desktop / iOS | 2–3 天 |
+
+### M5：高频日常体验补齐
+1. **按会话保留未发送草稿**
+   - **Desktop**：在 `App.tsx` 中维护 `draftsBySession: Record<string, string>`（持久化到 `localStorage`），切换会话或切换主机时不丢失草稿，发送成功后清空。
+   - **iOS**：在 `AppStore.swift` 新增 `draftBySession: [String: String]`（持久化到 `UserDefaults`），`SessionDetailView` 双向绑定。
+2. **侧边栏「按项目分组 / 按最近活跃排序」切换 + 搜索框**
+   - **Desktop (`Sidebar.tsx`) & iOS (`SidebarView.swift`)**：在「项目与会话」顶部增加搜索输入框与视图切换按钮（`folder` 分组视图 ↔ `clock` 最近活跃平铺视图）。
+3. **设置页展示本机 Hub 运行日志**
+   - **Desktop (`SettingsModal.tsx`)**：在「设备与 Hub」Tab 底部增加可折叠的 **「Hub 运行日志」** 面板，直接渲染 `localInfo.logs`（附带「复制日志」与「刷新」按钮）。
+
+### M6：高效输入与工作台个性化
+1. **输入框 `@` 文件引用联想 & `/` 快捷命令菜单**
+   - 输入 `@` 时防抖调用 `GET /api/sessions/:id/files`，弹出悬浮文件选择列表，回车/点击自动插入相对路径。
+   - 输入 `/` 时弹出常用快捷命令（如 `/clear`、`/diff`、`/compact`、`/status`）。
+2. **记忆桌面窗口大小与位置**
+   - **Desktop (`lib.rs`)**：监听 Tauri 窗口 `Resized` / `Moved` 事件，原子保存 `windowBounds`（`x`, `y`, `width`, `height`, `maximized`）到 `~/.agentote/desktop-settings.json`，下次启动自动恢复。
+3. **中英文双语切换（`zh-CN` / `en`）**
+   - **Desktop & iOS**：在设置页「外观与字体」增加语言选择器（跟随系统 / 简体中文 / English），统一双端文案字典。
+
+### M7：多模态附件与用量统计
+1. **图片 / 截图粘贴与附件发送**
+   - **Server**：新增 `POST /api/sessions/:id/attachments` 上传图片至临时工作区缓存，向 Claude / Codex / `agy` ACP 传入图片路径或 `image` 内容块。
+   - **Desktop**：支持 `Cmd+V` 粘贴剪贴板截图与拖拽图片到输入框，发送前展示缩略图预览。
+   - **iOS**：输入框左侧增加相册/拍照按钮（`PhotosPicker`），支持选图随消息发送。
+2. **单轮耗时与 Token / 缓存命中率展示（`Worked for ...`）**
+   - **Server**：在 `message.user` → `message.done` 之间记录耗时 `durationMs`，并透传各适配器返回的 `usage`（`inputTokens`、`outputTokens`、`cacheReadTokens`）。
+   - **Desktop & iOS**：在每轮 Agent 回复头部弱化展示 `Worked for 1m 24s · <model>` 与可悬停/展开的 Token 详情。
+3. **用量与额度统计面板（Usage & Quota）**
+   - **Server**：新增 `GET /api/usage`（汇总本地 SQLite 已记录的各模型/各 Agent 每日 Token 与调用轮次，并融合 `agy usage` 账号额度输出）。
+   - **Desktop & iOS**：在设置页新增 **「用量与额度」** Tab，展示今日/近 7 天趋势、各 Agent 分布与剩余额度。

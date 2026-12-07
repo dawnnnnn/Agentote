@@ -5,7 +5,6 @@ struct SessionDetailView: View {
     let session: SessionSummary
     var onToggleSidebar: (() -> Void)? = nil
 
-    @State private var draft = ""
     @State private var showDiff = false
     @State private var showArtifacts = false
     @State private var showFiles = false
@@ -23,6 +22,13 @@ struct SessionDetailView: View {
 
     private var suggestions: [String] {
         store.suggestionsBySession[session.id] ?? []
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(
+            get: { store.draftBySession[session.id] ?? "" },
+            set: { store.draftBySession[session.id] = $0.isEmpty ? nil : $0 }
+        )
     }
 
     var body: some View {
@@ -199,7 +205,7 @@ struct SessionDetailView: View {
                 HStack(alignment: .bottom, spacing: 10) {
                     Button {
                         dictation.toggle { spoken in
-                            draft = spoken
+                            store.draftBySession[session.id] = spoken
                         }
                     } label: {
                         Image(systemName: dictation.isRecording ? "waveform.circle.fill" : "mic.circle.fill")
@@ -209,7 +215,7 @@ struct SessionDetailView: View {
 
                     TextField(
                         dictation.isRecording ? "Listening…" : "输入指令、@引用文件或 / 快捷命令…",
-                        text: $draft,
+                        text: draftBinding,
                         axis: .vertical
                     )
                     .lineLimit(1...5)
@@ -227,11 +233,12 @@ struct SessionDetailView: View {
                                 .background(DeckTheme.danger, in: Circle())
                         }
                     } else {
-                        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        let currentDraft = store.draftBySession[session.id] ?? ""
+                        let isEmpty = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button {
-                            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let text = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !text.isEmpty else { return }
-                            draft = ""
+                            store.draftBySession[session.id] = nil
                             Task { await store.sendMessage(sessionId: session.id, text: text) }
                         } label: {
                             Image(systemName: "arrow.up")

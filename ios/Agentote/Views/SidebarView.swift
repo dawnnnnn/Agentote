@@ -9,6 +9,8 @@ struct SidebarView: View {
     @State private var expandedProjects: Set<String> = []
     @State private var showAllInProject: Set<String> = []
     @State private var didAutoExpand = false
+    @State private var searchQuery = ""
+    @State private var sortByRecent = false
 
     private let previewLimit = 8
 
@@ -145,10 +147,21 @@ struct SidebarView: View {
                     // Projects section
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Projects")
+                            Text(sortByRecent ? "Recent Sessions" : "Projects")
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.secondary)
                             Spacer()
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    sortByRecent.toggle()
+                                }
+                            } label: {
+                                Image(systemName: sortByRecent ? "folder" : "clock")
+                                    .font(.subheadline)
+                                    .foregroundStyle(sortByRecent ? DeckTheme.accent : .secondary)
+                            }
+                            .buttonStyle(.plain)
+
                             Button {
                                 Task { await store.refreshSessions() }
                             } label: {
@@ -157,6 +170,7 @@ struct SidebarView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .padding(.leading, 10)
 
                             Button {
                                 onNewSession(nil)
@@ -169,40 +183,109 @@ struct SidebarView: View {
                             .padding(.leading, 10)
                         }
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 4)
+                        .padding(.bottom, 2)
 
-                        let groups = store.projectGroups
-                        if groups.isEmpty {
-                            Text("No projects yet. Pair your Mac mini to load workspaces.")
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 8)
+                            TextField("Search sessions…", text: $searchQuery)
+                                .font(.caption)
+                                .textFieldStyle(.plain)
+                            if !searchQuery.isEmpty {
+                                Button {
+                                    searchQuery = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(DeckTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 4)
+
+                        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if sortByRecent {
+                            let recentList = store.sessions
+                                .filter { s in
+                                    q.isEmpty || s.title.lowercased().contains(q) || s.cwd.lowercased().contains(q)
+                                }
+                                .sorted { $0.updatedAt > $1.updatedAt }
+                            if recentList.isEmpty {
+                                Text(q.isEmpty ? "No sessions yet." : "No matching sessions.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 8)
+                            } else {
+                                ForEach(recentList) { session in
+                                    Button {
+                                        onSelectSession(session.id)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            AgentIconView(agent: session.agent, size: 13)
+                                            Text(session.title)
+                                                .font(.subheadline)
+                                                .lineLimit(1)
+                                            Spacer()
+                                        }
+                                        .foregroundStyle(store.selectedSessionId == session.id ? DeckTheme.onPrimaryContainer : .primary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(
+                                            store.selectedSessionId == session.id ? DeckTheme.primaryContainer : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
+                                        .padding(.horizontal, 14)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
                         } else {
-                            ForEach(groups) { group in
-                                ProjectGroupRow(
-                                    group: group,
-                                    isExpanded: expandedProjects.contains(group.cwd),
-                                    showAll: showAllInProject.contains(group.cwd),
-                                    previewLimit: previewLimit,
-                                    selectedSessionId: store.selectedSessionId,
-                                    onToggleExpand: {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
-                                            if expandedProjects.contains(group.cwd) {
-                                                expandedProjects.remove(group.cwd)
-                                            } else {
-                                                expandedProjects.insert(group.cwd)
+                            let groups = store.projectGroups.compactMap { group -> ProjectGroup? in
+                                guard !q.isEmpty else { return group }
+                                let matchProj = group.name.lowercased().contains(q)
+                                let filtered = matchProj ? group.sessions : group.sessions.filter { $0.title.lowercased().contains(q) }
+                                if !matchProj && filtered.isEmpty { return nil }
+                                return ProjectGroup(name: group.name, cwd: group.cwd, sessions: filtered)
+                            }
+                            if groups.isEmpty {
+                                Text(q.isEmpty ? "No projects yet. Pair your Mac mini to load workspaces." : "No matching projects.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 8)
+                            } else {
+                                ForEach(groups) { group in
+                                    ProjectGroupRow(
+                                        group: group,
+                                        isExpanded: !q.isEmpty || expandedProjects.contains(group.cwd),
+                                        showAll: showAllInProject.contains(group.cwd),
+                                        previewLimit: previewLimit,
+                                        selectedSessionId: store.selectedSessionId,
+                                        onToggleExpand: {
+                                            withAnimation(.easeInOut(duration: 0.2)) {
+                                                if expandedProjects.contains(group.cwd) {
+                                                    expandedProjects.remove(group.cwd)
+                                                } else {
+                                                    expandedProjects.insert(group.cwd)
+                                                }
                                             }
-                                        }
-                                    },
-                                    onToggleShowAll: {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
-                                            showAllInProject.insert(group.cwd)
-                                        }
-                                    },
-                                    onSelectSession: onSelectSession,
-                                    onNewInProject: { onNewSession(group.cwd) }
-                                )
+                                        },
+                                        onToggleShowAll: {
+                                            withAnimation(.easeInOut(duration: 0.2)) {
+                                                showAllInProject.insert(group.cwd)
+                                            }
+                                        },
+                                        onSelectSession: onSelectSession,
+                                        onNewInProject: { onNewSession(group.cwd) }
+                                    )
+                                }
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Laptop, Palette, RefreshCw, Sparkles } from "lucide-react";
 import type { HubApi } from "../api";
+import { getHubLocalInfo } from "../api";
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts, loadAllSystemFonts } from "../fonts";
 import type {
   AppearanceSettings,
@@ -46,6 +47,9 @@ export function SettingsModal({
   const [tab, setTab] = useState<SettingsTab>("devices");
   const [dir, setDir] = useState(localInfo?.serverDir || "");
   const [hubBusy, setHubBusy] = useState<null | "starting" | "stopping" | "restarting">(null);
+  const [showLogs, setShowLogs] = useState(false);
+  const [liveLogs, setLiveLogs] = useState(localInfo?.logs || "");
+  const [copiedLogs, setCopiedLogs] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
@@ -304,13 +308,75 @@ export function SettingsModal({
                       <div key={a.kind} style={{ display: "flex", fontSize: 12, gap: 10 }}>
                         <span style={{ fontWeight: 600, width: 90 }}>{a.kind}</span>
                         <span style={{ color: "var(--text-secondary)", flex: 1 }}>{a.mode}</span>
-                        <span style={{ fontFamily: "monospace", color: a.available ? "var(--success)" : "var(--text-muted)" }}>
+                        <span style={{ fontFamily: "var(--font-mono)", color: a.available ? "var(--success)" : "var(--text-muted)" }}>
                           {a.version || (a.available ? "可用" : "未就绪")}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
+
+                <div style={{ background: "var(--bg-card)", padding: 12, borderRadius: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>本机 Hub 运行日志</span>
+                    <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                      {showLogs && (
+                        <>
+                          <button
+                            className="btn"
+                            onClick={async () => {
+                              const latest = await getHubLocalInfo();
+                              setLiveLogs(latest.logs || "");
+                            }}
+                          >
+                            刷新
+                          </button>
+                          <button
+                            className="btn"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(liveLogs || localInfo?.logs || "");
+                              setCopiedLogs(true);
+                            }}
+                          >
+                            {copiedLogs ? "已复制" : "复制"}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="btn"
+                        onClick={async () => {
+                          const next = !showLogs;
+                          setShowLogs(next);
+                          if (next) {
+                            const latest = await getHubLocalInfo().catch(() => null);
+                            if (latest) setLiveLogs(latest.logs || "");
+                          }
+                        }}
+                      >
+                        {showLogs ? "收起" : "查看日志"}
+                      </button>
+                    </div>
+                  </div>
+                  {showLogs && (
+                    <pre
+                      style={{
+                        margin: 0,
+                        maxHeight: 180,
+                        overflow: "auto",
+                        padding: 10,
+                        borderRadius: 8,
+                        background: "var(--bg-code)",
+                        fontFamily: "var(--font-mono)",
+                        fontSize: 11,
+                        lineHeight: 1.5,
+                        whiteSpace: "pre-wrap",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {liveLogs || localInfo?.logs || "暂无运行日志（外部启动的 Hub 请查看终端或 ~/.agentote/logs/）"}
+                    </pre>
+                  )}
+                </div>
 
                 <div>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>

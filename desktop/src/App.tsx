@@ -40,6 +40,14 @@ export function App() {
   const [timelines, setTimelines] = useState<Record<string, TimelineEntry[]>>({});
   const [approvals, setApprovals] = useState<Record<string, ApprovalRequest[]>>({});
   const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
+  const [draftsBySession, setDraftsBySession] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem("agentote.drafts");
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
   const lastSeqRef = useRef<Record<string, number>>({});
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -460,6 +468,16 @@ export function App() {
             entries={timelines[selectedSession.id] || []}
             approvals={approvals[selectedSession.id] || []}
             suggestions={suggestions[selectedSession.id] || []}
+            draft={draftsBySession[selectedSession.id] || ""}
+            onChangeDraft={(next) => {
+              setDraftsBySession((prev) => {
+                const updated = { ...prev };
+                if (next) updated[selectedSession.id] = next;
+                else delete updated[selectedSession.id];
+                localStorage.setItem("agentote.drafts", JSON.stringify(updated));
+                return updated;
+              });
+            }}
             onSendMessage={(text) => {
               setSuggestions((p) => ({ ...p, [selectedSession.id]: [] }));
               return api.sendMessage(selectedSession.id, text);

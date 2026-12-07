@@ -40,6 +40,9 @@ final class AppStore {
     var pendingApprovalsBySession: [String: [ApprovalRequest]] = [:]
     var timelineBySession: [String: [TimelineEntry]] = [:]
     var suggestionsBySession: [String: [String]] = [:]
+    var draftBySession: [String: String] = UserDefaults.standard.dictionary(forKey: "agentote.drafts") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(draftBySession, forKey: "agentote.drafts") }
+    }
     var lastSeqBySession: [String: Int] = [:]
 
     var selectedSessionId: String?

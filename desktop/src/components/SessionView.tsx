@@ -36,6 +36,8 @@ interface SessionViewProps {
   entries: TimelineEntry[];
   approvals: ApprovalRequest[];
   suggestions: string[];
+  draft: string;
+  onChangeDraft: (next: string) => void;
   onSendMessage: (text: string) => Promise<void>;
   onRespondApproval: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   onCancel: () => Promise<void>;
@@ -55,6 +57,8 @@ export function SessionView({
   entries,
   approvals,
   suggestions,
+  draft,
+  onChangeDraft,
   onSendMessage,
   onRespondApproval,
   onCancel,
@@ -62,7 +66,6 @@ export function SessionView({
   sidebarCollapsed,
   onExpandSidebar,
 }: SessionViewProps) {
-  const [draft, setDraft] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
@@ -115,7 +118,7 @@ export function SessionView({
   const send = async () => {
     const text = draft.trim();
     if (!text) return;
-    setDraft("");
+    onChangeDraft("");
     await onSendMessage(text);
   };
 
@@ -593,7 +596,7 @@ export function SessionView({
                     style={{ minHeight: 42, maxHeight: 130 }}
                     placeholder="输入指令、@引用文件或 / 快捷命令…"
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={(e) => onChangeDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
