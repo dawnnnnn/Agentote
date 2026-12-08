@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Laptop, Palette, RefreshCw, Sparkles } from "lucide-react";
 import type { HubApi } from "../api";
-import { getHubLocalInfo, getLaunchAgentStatus, setLaunchAgentEnabled } from "../api";
+import { getHubLocalInfo, getLaunchAgentStatus, setLaunchAgentEnabled, setNotchVisible } from "../api";
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts, loadAllSystemFonts } from "../fonts";
 import { resolveLocale, tr, type AppLocale } from "../i18n";
 import type {
@@ -464,6 +464,41 @@ export function SettingsModal({
 
             {tab === "appearance" && (
               <>
+                <section className="settings-section">
+                  <div className="settings-section-title">{tr(locale, "灵动岛", "Dynamic Island")}</div>
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <div>
+                        <div className="settings-row-label">
+                          {tr(locale, "顶部灵动岛悬浮窗", "Top Dynamic Island Overlay")}
+                        </div>
+                        <div className="settings-row-hint">
+                          {tr(
+                            locale,
+                            "macOS 贴合刘海 / Windows 顶部居中悬浮，支持不抢焦点审批",
+                            "Hugs macOS notch or floats top-center on Windows for non-activating approvals"
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        className={`btn ${(appearance.notchEnabled ?? true) ? "btn-primary" : ""}`}
+                        onClick={() => {
+                          const next = !(appearance.notchEnabled ?? true);
+                          onChangeAppearance({
+                            ...appearance,
+                            notchEnabled: next,
+                          });
+                          void setNotchVisible(next).catch(() => {});
+                        }}
+                      >
+                        {(appearance.notchEnabled ?? true)
+                          ? tr(locale, "已开启", "Enabled")
+                          : tr(locale, "已关闭", "Disabled")}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
                 <section className="settings-section">
                   <div className="settings-section-title">{tr(locale, "语言", "Language")}</div>
                   <div className="settings-group">

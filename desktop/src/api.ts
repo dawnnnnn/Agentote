@@ -49,6 +49,18 @@ export async function setLaunchAgentEnabled(
   });
 }
 
+export async function setNotchVisible(visible: boolean): Promise<boolean> {
+  return invoke<boolean>("set_notch_visible", { visible });
+}
+
+export async function resizeNotchWindow(width: number, height: number): Promise<void> {
+  return invoke<void>("resize_notch_window", { width, height });
+}
+
+export async function focusMainWindow(): Promise<void> {
+  return invoke<void>("focus_main_window");
+}
+
 export async function pickWorkspaceDirectory(defaultPath?: string): Promise<string | null> {
   const res = await openDialog({
     directory: true,

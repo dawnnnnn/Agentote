@@ -1,3 +1,10 @@
+html[data-notch="true"],
+html[data-notch="true"] body,
+html[data-notch="true"] #root {
+  background: transparent !important;
+  overflow: hidden;
+}
+
 :root {
   color-scheme: dark;
   --bg-main: #141317;

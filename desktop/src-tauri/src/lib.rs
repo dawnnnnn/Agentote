@@ -573,6 +573,86 @@ fn save_window_bounds(bounds: &WindowBounds) {
     }
 }
 
+fn position_notch_window(win: &tauri::WebviewWindow, width: f64, height: f64) {
+    let _ = win.set_size(tauri::LogicalSize::new(width, height));
+    if let Ok(Some(monitor)) = win.primary_monitor().or_else(|_| win.current_monitor()) {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let mon_w_logical = mon_size.width as f64 / scale;
+        let mon_x_logical = mon_pos.x as f64 / scale;
+        let mon_y_logical = mon_pos.y as f64 / scale;
+        let x = mon_x_logical + (mon_w_logical - width) / 2.0;
+        #[cfg(target_os = "macos")]
+        let y = mon_y_logical + 2.0;
+        #[cfg(not(target_os = "macos"))]
+        let y = mon_y_logical + 8.0;
+        let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+    }
+}
+
+fn ensure_notch_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("notch") {
+        return Some(existing);
+    }
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "notch",
+        tauri::WebviewUrl::App("index.html?view=notch".into()),
+    )
+    .title("Agentote Notch")
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible_on_all_workspaces(true)
+    .focusable(false)
+    .resizable(false)
+    .inner_size(280.0, 38.0);
+
+    match builder.build() {
+        Ok(win) => {
+            position_notch_window(&win, 280.0, 38.0);
+            Some(win)
+        }
+        Err(_) => None,
+    }
+}
+
+#[tauri::command]
+async fn set_notch_visible(app: tauri::AppHandle, visible: bool) -> bool {
+    if visible {
+        if let Some(win) = ensure_notch_window(&app) {
+            let _ = win.show();
+            return true;
+        }
+        false
+    } else {
+        if let Some(win) = app.get_webview_window("notch") {
+            let _ = win.hide();
+            let _ = win.close();
+        }
+        false
+    }
+}
+
+#[tauri::command]
+async fn resize_notch_window(app: tauri::AppHandle, width: f64, height: f64) {
+    if let Some(win) = app.get_webview_window("notch") {
+        position_notch_window(&win, width, height);
+    }
+}
+
+#[tauri::command]
+async fn focus_main_window(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -584,6 +664,9 @@ pub fn run() {
             list_system_fonts,
             get_launch_agent_status,
             set_launch_agent_enabled,
+            set_notch_visible,
+            resize_notch_window,
+            focus_main_window,
         ])
         .setup(|app| {
             if let Some(win) = app.get_webview_window("main") {
@@ -600,6 +683,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             match event {
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
                     if let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) {
@@ -616,6 +702,9 @@ pub fn run() {
                     }
                 }
                 tauri::WindowEvent::Destroyed => {
+                    if let Some(notch) = window.app_handle().get_webview_window("notch") {
+                        let _ = notch.close();
+                    }
                     if let Some(state) = window.try_state::<HubState>() {
                         if let Ok(mut guard) = state.child.lock() {
                             if let Some(mut child) = guard.take() {

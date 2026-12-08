@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getHubLocalInfo,
   HubApi,
+  setNotchVisible,
   startLocalHub,
   stopLocalHub,
 } from "./api";
+import { emit, listen } from "@tauri-apps/api/event";
+import type { NotchActionPayload, NotchStatePayload } from "./components/NotchIsland";
 import { HomeComposer } from "./components/HomeComposer";
 import { AddHostModal, PairPhoneModal } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
@@ -424,6 +427,53 @@ export function App() {
 
   const selectedSession = sessions.find((s) => s.id === selectedSessionId) || null;
   const deviceName = health?.deviceName || "Mac";
+
+  const notchEnabled = appearance.notchEnabled ?? true;
+
+  const notchStateRef = useRef<NotchStatePayload>({
+    isConnected: false,
+    sessions: [],
+    approvals: {},
+    locale: resolveLocale(appearance.locale),
+  });
+  notchStateRef.current = {
+    isConnected,
+    sessions,
+    approvals,
+    locale: resolveLocale(appearance.locale),
+  };
+
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  const openSessionRef = useRef(openSession);
+  openSessionRef.current = openSession;
+
+  useEffect(() => {
+    void setNotchVisible(notchEnabled).catch(() => {});
+  }, [notchEnabled]);
+
+  useEffect(() => {
+    if (!notchEnabled) return;
+    void emit("notch:state", notchStateRef.current).catch(() => {});
+  }, [appearance.locale, approvals, isConnected, notchEnabled, sessions]);
+
+  useEffect(() => {
+    const unlistenReady = listen("notch:ready", () => {
+      void emit("notch:state", notchStateRef.current).catch(() => {});
+    });
+    const unlistenAction = listen<NotchActionPayload>("notch:action", (event) => {
+      const act = event.payload;
+      if (act.type === "approval") {
+        void apiRef.current.respondApproval(act.sessionId, act.approvalId, act.decision);
+      } else if (act.type === "openSession") {
+        void openSessionRef.current(act.sessionId);
+      }
+    });
+    return () => {
+      void unlistenReady.then((u) => u());
+      void unlistenAction.then((u) => u());
+    };
+  }, []);
 
   return (
     <div className="app-shell">

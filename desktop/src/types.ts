@@ -182,6 +182,8 @@ export interface AppearanceSettings {
   monoFamily?: string;
   /** 界面缩放（Cmd/Ctrl +/-），1 = 100% */
   zoom?: number;
+  /** 是否启用顶部灵动岛悬浮窗 */
+  notchEnabled?: boolean;
 }
 
 export type TimelineEntry =
