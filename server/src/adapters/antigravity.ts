@@ -962,9 +962,71 @@ export class AntigravityAdapter implements AgentAdapter {
 
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-    for (const item of candidates.slice(0, 25)) {
+    const limit = Math.max(
+      25,
+      Number(process.env.ANTIGRAVITY_SYNC_LIMIT || 300) || 300
+    );
+    for (const item of candidates.slice(0, limit)) {
       this.syncSingleTranscript(item.convId, item.transcriptPath, item.mtimeMs);
     }
+  }
+
+  private projectRootCache = new Map<string, string | null>();
+
+  private findNearestProjectRoot(filePath: string): string | null {
+    let dir = filePath;
+    for (let depth = 0; depth < 8; depth++) {
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+      if (dir === "/Users" || dir === "/home" || dir === "/") break;
+      if (this.projectRootCache.has(dir)) {
+        const cached = this.projectRootCache.get(dir);
+        if (cached) return cached;
+        continue;
+      }
+      const isRoot =
+        existsSync(join(dir, ".git")) ||
+        existsSync(join(dir, "package.json")) ||
+        existsSync(join(dir, "Cargo.toml")) ||
+        existsSync(join(dir, "pyproject.toml")) ||
+        existsSync(join(dir, "go.mod"));
+      this.projectRootCache.set(dir, isRoot ? dir : null);
+      if (isRoot) return dir;
+    }
+    return null;
+  }
+
+  private inferConversationCwd(rawTranscript: string): string {
+    const roots = [...this.config.workspaceRoots].sort((a, b) => b.length - a.length);
+    for (const root of roots) {
+      if (
+        rawTranscript.includes(`${root}/`) ||
+        rawTranscript.includes(`${root}"`) ||
+        rawTranscript.includes(`${root}\\`)
+      ) {
+        return root;
+      }
+    }
+
+    const pathRegex = /\/(?:Users|home)\/[^\s"'`\\<>|;,)]+/g;
+    let match: RegExpExecArray | null;
+    let checked = 0;
+    while ((match = pathRegex.exec(rawTranscript)) !== null && checked < 30) {
+      const candidate = match[0].replace(/[.,:]+$/, "");
+      if (
+        candidate.includes("/.gemini/") ||
+        candidate.includes("/Library/") ||
+        candidate.startsWith("/tmp/")
+      ) {
+        continue;
+      }
+      checked++;
+      const found = this.findNearestProjectRoot(candidate);
+      if (found) return found;
+    }
+
+    return this.config.workspaceRoots[0] || process.cwd();
   }
 
   private syncSingleTranscript(
@@ -1024,7 +1086,7 @@ export class AntigravityAdapter implements AgentAdapter {
         externalId: convId,
         agent: "antigravity",
         title,
-        cwd: this.config.workspaceRoots[0] || process.cwd(),
+        cwd: this.inferConversationCwd(raw),
         model,
         status,
         readOnly: !this.canResumeNatively,

@@ -18,6 +18,12 @@ final class AppStore {
     var appLockEnabled: Bool {
         didSet { UserDefaults.standard.set(appLockEnabled, forKey: "agentote.appLock") }
     }
+    var appLocale: String {
+        didSet { UserDefaults.standard.set(appLocale, forKey: "agentote.locale") }
+    }
+    var colorMode: String {
+        didSet { UserDefaults.standard.set(colorMode, forKey: "agentote.colorMode") }
+    }
     var hosts: [HostProfile] {
         didSet {
             if let data = try? JSONEncoder().encode(hosts) {
@@ -60,6 +66,8 @@ final class AppStore {
         self.lanURL = savedLanURL
         self.token = savedToken
         self.appLockEnabled = UserDefaults.standard.bool(forKey: "agentote.appLock")
+        self.appLocale = UserDefaults.standard.string(forKey: "agentote.locale") ?? "system"
+        self.colorMode = UserDefaults.standard.string(forKey: "agentote.colorMode") ?? "system"
 
         let initialHosts: [HostProfile]
         if let data = UserDefaults.standard.data(forKey: "agentote.hosts"),
@@ -85,6 +93,18 @@ final class AppStore {
 
     var selectedSession: SessionSummary? {
         sessions.first { $0.id == selectedSessionId }
+    }
+
+    var resolvedLocale: String {
+        if appLocale == "zh-CN" || appLocale == "en" {
+            return appLocale
+        }
+        let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
+        return preferred.hasPrefix("zh") ? "zh-CN" : "en"
+    }
+
+    func l(_ zh: String, _ en: String) -> String {
+        resolvedLocale == "en" ? en : zh
     }
 
     var attentionSessions: [SessionSummary] {

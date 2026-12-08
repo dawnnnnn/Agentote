@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
@@ -303,6 +303,276 @@ fn list_system_fonts() -> Vec<String> {
     Vec::new()
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct LaunchAgentStatus {
+    supported: bool,
+    enabled: bool,
+    loaded: bool,
+    plist_path: String,
+    error: Option<String>,
+}
+
+fn launch_agent_plist_path() -> PathBuf {
+    home_directory()
+        .join("Library")
+        .join("LaunchAgents")
+        .join("com.agentote.hub.plist")
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(target_os = "macos")]
+fn current_uid() -> String {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "501".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn is_launch_agent_loaded() -> bool {
+    let domain = format!("gui/{}/com.agentote.hub", current_uid());
+    Command::new("launchctl")
+        .args(["print", &domain])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn get_launch_agent_status() -> LaunchAgentStatus {
+    #[cfg(target_os = "macos")]
+    {
+        let plist = launch_agent_plist_path();
+        LaunchAgentStatus {
+            supported: true,
+            enabled: plist.exists(),
+            loaded: is_launch_agent_loaded(),
+            plist_path: plist.to_string_lossy().to_string(),
+            error: None,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        LaunchAgentStatus {
+            supported: false,
+            enabled: false,
+            loaded: false,
+            plist_path: String::new(),
+            error: None,
+        }
+    }
+}
+
+#[tauri::command]
+fn set_launch_agent_enabled(
+    state: State<'_, HubState>,
+    enabled: bool,
+    custom_server_dir: Option<String>,
+) -> LaunchAgentStatus {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (state, enabled, custom_server_dir);
+        return LaunchAgentStatus {
+            supported: false,
+            enabled: false,
+            loaded: false,
+            plist_path: String::new(),
+            error: Some("仅支持 macOS 后台常驻服务".to_string()),
+        };
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let plist = launch_agent_plist_path();
+        let plist_str = plist.to_string_lossy().to_string();
+        let uid = current_uid();
+        let domain = format!("gui/{}", uid);
+        let service_target = format!("{}/com.agentote.hub", domain);
+
+        if !enabled {
+            let _ = Command::new("launchctl")
+                .args(["bootout", &service_target])
+                .status();
+            let _ = Command::new("launchctl")
+                .args(["unload", "-w", &plist_str])
+                .status();
+            let _ = fs::remove_file(&plist);
+            return get_launch_agent_status();
+        }
+
+        let bun = match find_bun_executable() {
+            Some(b) => b.to_string_lossy().to_string(),
+            None => {
+                return LaunchAgentStatus {
+                    supported: true,
+                    enabled: plist.exists(),
+                    loaded: is_launch_agent_loaded(),
+                    plist_path: plist_str,
+                    error: Some("未找到 bun 可执行文件".to_string()),
+                };
+            }
+        };
+
+        let server_dir = custom_server_dir
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| state.server_dir.lock().ok().and_then(|g| g.clone()))
+            .unwrap_or_else(default_server_dir);
+
+        let home = home_directory();
+        let agentote_dir = home.join(".agentote");
+        let _ = fs::create_dir_all(&agentote_dir);
+        if let Some(parent) = plist.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+
+        let log_path = agentote_dir.join("hub-launchd.log").to_string_lossy().to_string();
+        let path_env = format!(
+            "/opt/homebrew/bin:/usr/local/bin:{}/.local/bin:{}/.bun/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            home.to_string_lossy(),
+            home.to_string_lossy()
+        );
+
+        let plist_content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.agentote.hub</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{bun}</string>
+    <string>run</string>
+    <string>src/index.ts</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>{cwd}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>{path}</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>{log}</string>
+  <key>StandardErrorPath</key>
+  <string>{log}</string>
+</dict>
+</plist>
+"#,
+            bun = xml_escape(&bun),
+            cwd = xml_escape(&server_dir),
+            path = xml_escape(&path_env),
+            log = xml_escape(&log_path),
+        );
+
+        if let Err(e) = fs::write(&plist, plist_content) {
+            return LaunchAgentStatus {
+                supported: true,
+                enabled: false,
+                loaded: false,
+                plist_path: plist_str,
+                error: Some(format!("写入 plist 失败: {}", e)),
+            };
+        }
+
+        // Stop any existing Tauri-managed or manual listener on 8787 so launchd owns it cleanly
+        if let Ok(mut guard) = state.child.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        if is_port_open(8787) {
+            kill_port_8787_listeners(&state.logs);
+        }
+
+        let _ = Command::new("launchctl")
+            .args(["bootout", &service_target])
+            .status();
+
+        let boot_out = Command::new("launchctl")
+            .args(["bootstrap", &domain, &plist_str])
+            .output();
+
+        let mut error_msg: Option<String> = None;
+        if let Ok(out) = boot_out {
+            if !out.status.success() {
+                let load_out = Command::new("launchctl")
+                    .args(["load", "-w", &plist_str])
+                    .output();
+                if let Ok(lout) = load_out {
+                    if !lout.status.success() {
+                        let msg = String::from_utf8_lossy(&lout.stderr).trim().to_string();
+                        if !msg.is_empty() {
+                            error_msg = Some(msg);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut status = get_launch_agent_status();
+        status.error = error_msg;
+        status
+    }
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+struct WindowBounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    maximized: bool,
+}
+
+fn window_bounds_path() -> PathBuf {
+    home_directory().join(".agentote").join("desktop-settings.json")
+}
+
+fn load_window_bounds() -> Option<WindowBounds> {
+    let raw = fs::read_to_string(window_bounds_path()).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    serde_json::from_value(val.get("windowBounds")?.clone()).ok()
+}
+
+fn save_window_bounds(bounds: &WindowBounds) {
+    let path = window_bounds_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut root = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = root.as_object_mut() {
+        if let Ok(bval) = serde_json::to_value(bounds) {
+            obj.insert("windowBounds".to_string(), bval);
+        }
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&root) {
+        let _ = fs::write(path, text);
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -312,16 +582,49 @@ pub fn run() {
             start_local_hub,
             stop_local_hub,
             list_system_fonts,
+            get_launch_agent_status,
+            set_launch_agent_enabled,
         ])
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Some(b) = load_window_bounds() {
+                    let w = b.width.max(900);
+                    let h = b.height.max(600);
+                    let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+                    let _ = win.set_position(tauri::PhysicalPosition::new(b.x, b.y));
+                    if b.maximized {
+                        let _ = win.maximize();
+                    }
+                }
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                if let Some(state) = window.try_state::<HubState>() {
-                    if let Ok(mut guard) = state.child.lock() {
-                        if let Some(mut child) = guard.take() {
-                            let _ = child.kill();
+            match event {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                    if let (Ok(size), Ok(pos)) = (window.inner_size(), window.outer_position()) {
+                        let maximized = window.is_maximized().unwrap_or(false);
+                        if size.width >= 900 && size.height >= 600 {
+                            save_window_bounds(&WindowBounds {
+                                x: pos.x,
+                                y: pos.y,
+                                width: size.width,
+                                height: size.height,
+                                maximized,
+                            });
                         }
                     }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    if let Some(state) = window.try_state::<HubState>() {
+                        if let Ok(mut guard) = state.child.lock() {
+                            if let Some(mut child) = guard.take() {
+                                let _ = child.kill();
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

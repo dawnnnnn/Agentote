@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { ConnectedMobileClient, HostProfile, SessionSummary, WorkspaceOption } from "../types";
+import { tr, type ResolvedLocale } from "../i18n";
 import { AgentIcon } from "./AgentIcon";
 
 function formatRelativeTime(iso?: string): string {
@@ -34,6 +35,7 @@ interface ProjectGroup {
 }
 
 interface SidebarProps {
+  locale: ResolvedLocale;
   width: number;
   deviceName: string;
   isConnected: boolean;
@@ -55,6 +57,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  locale,
   width,
   deviceName,
   isConnected,
@@ -190,7 +193,7 @@ export function Sidebar({
             >
               <span className="status-dot" style={{ background: dotColor }} />
               <span className="truncate">
-                {host.isLocal ? `${deviceName} (本机)` : host.name}
+                {host.isLocal ? `${deviceName} (${tr(locale, "本机", "Local")})` : host.name}
               </span>
             </button>
           );
@@ -199,18 +202,22 @@ export function Sidebar({
         {mobileClients.map((client, idx) => (
           <button className="device-row" key={`${client.name}-${idx}`} onClick={onOpenPairPhone}>
             <span className="status-dot" style={{ background: "var(--success)" }} />
-            <span className="truncate">{client.name} (已连接)</span>
+            <span className="truncate">{client.name} ({tr(locale, "已连接", "Connected")})</span>
           </button>
         ))}
 
         <div className="sidebar-divider" />
 
         <div className="section-header">
-          <span>项目与会话</span>
+          <span>{tr(locale, "项目与会话", "Projects & Sessions")}</span>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <button
               className="icon-btn"
-              title={viewMode === "grouped" ? "切换为按最近活跃排序" : "切换为按项目分组"}
+              title={
+                viewMode === "grouped"
+                  ? tr(locale, "切换为按最近活跃排序", "Switch to recent sort")
+                  : tr(locale, "切换为按项目分组", "Switch to project groups")
+              }
               onClick={() => {
                 const next = viewMode === "grouped" ? "recent" : "grouped";
                 setViewMode(next);
@@ -410,7 +417,7 @@ export function Sidebar({
                           setShowAll((prev) => ({ ...prev, [group.cwd]: true }))
                         }
                       >
-                        展开其余 {remaining} 个
+                        {tr(locale, `展开其余 ${remaining} 个`, `Show ${remaining} more`)}
                       </button>
                     )}
                   </div>
@@ -428,10 +435,10 @@ export function Sidebar({
             {username}
           </div>
           <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-            {isConnected ? "Hub 运行中 · :8787" : "Hub 未连接"}
+            {isConnected ? tr(locale, "Hub 运行中 · :8787", "Hub Running · :8787") : tr(locale, "Hub 未连接", "Hub Disconnected")}
           </div>
         </div>
-        <button className="icon-btn" onClick={onOpenSettings} title="Hub 状态与设置">
+        <button className="icon-btn" onClick={onOpenSettings} title={tr(locale, "Hub 状态与设置", "Hub Status & Settings")}>
           <Settings size={15} />
         </button>
       </div>

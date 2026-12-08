@@ -7,6 +7,7 @@ import type {
   HealthResponse,
   HubEvent,
   HubLocalInfo,
+  LaunchAgentStatus,
   PairInfoResponse,
   QuickExecResult,
   RelayStatusResponse,
@@ -32,6 +33,20 @@ export async function stopLocalHub(): Promise<HubLocalInfo> {
 
 export async function listSystemFonts(): Promise<string[]> {
   return invoke<string[]>("list_system_fonts");
+}
+
+export async function getLaunchAgentStatus(): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("get_launch_agent_status");
+}
+
+export async function setLaunchAgentEnabled(
+  enabled: boolean,
+  customServerDir?: string
+): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("set_launch_agent_enabled", {
+    enabled,
+    customServerDir: customServerDir || null,
+  });
 }
 
 export async function pickWorkspaceDirectory(defaultPath?: string): Promise<string | null> {

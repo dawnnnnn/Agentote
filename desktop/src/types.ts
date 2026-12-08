@@ -157,6 +157,14 @@ export interface HubLocalInfo {
   homeDir: string;
 }
 
+export interface LaunchAgentStatus {
+  supported: boolean;
+  enabled: boolean;
+  loaded: boolean;
+  plistPath: string;
+  error?: string | null;
+}
+
 export type ColorMode = "system" | "dark" | "light";
 export type EditorTheme = "midnight" | "monokai" | "onedark" | "github-light";
 export type FontStyle = "system" | "serif" | "mono";
@@ -166,6 +174,8 @@ export interface AppearanceSettings {
   editorTheme: EditorTheme;
   fontStyle: FontStyle;
   fontSize: number;
+  /** 界面语言（system 跟随系统 / zh-CN / en） */
+  locale?: "system" | "zh-CN" | "en";
   /** 自定义界面字体（CSS font-family），为空则使用 fontStyle 预设 */
   fontFamily?: string;
   /** 自定义代码/等宽字体 */

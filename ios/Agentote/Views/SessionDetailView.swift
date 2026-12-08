@@ -11,6 +11,7 @@ struct SessionDetailView: View {
     @State private var showTerminal = false
     @State private var isTakingOver = false
     @State private var dictation = SpeechDictation()
+    @State private var workspaceFiles: [FileEntry] = []
 
     private var entries: [TimelineEntry] {
         store.timelineBySession[session.id] ?? []
@@ -22,6 +23,112 @@ struct SessionDetailView: View {
 
     private var suggestions: [String] {
         store.suggestionsBySession[session.id] ?? []
+    }
+
+    private var currentDraft: String {
+        store.draftBySession[session.id] ?? ""
+    }
+
+    private var slashItems: [(cmd: String, label: String)] {
+        guard currentDraft.hasPrefix("/"), !currentDraft.contains(where: { $0.isWhitespace }) else { return [] }
+        let q = String(currentDraft.dropFirst()).lowercased()
+        let all: [(String, String)] = [
+            ("/diff", store.l("代码变更", "Diff")),
+            ("/files", store.l("文件浏览", "Files")),
+            ("/terminal", store.l("终端", "Terminal")),
+            ("/clear", store.l("清空输入", "Clear")),
+            ("/status", store.l("任务状态", "Status")),
+            ("/compact", store.l("压缩上下文", "Compact")),
+        ]
+        return all.filter { $0.0.dropFirst().contains(q) || q.isEmpty }
+    }
+
+    private var fileMatches: [FileEntry] {
+        guard let atRange = currentDraft.range(of: "@", options: .backwards) else { return [] }
+        if atRange.lowerBound > currentDraft.startIndex {
+            let prev = currentDraft[currentDraft.index(before: atRange.lowerBound)]
+            if !prev.isWhitespace { return [] }
+        }
+        let tail = String(currentDraft[atRange.upperBound...])
+        guard !tail.contains(where: { $0.isWhitespace }) else { return [] }
+        let q = tail.lowercased()
+        return Array(workspaceFiles.filter { q.isEmpty || $0.name.lowercased().contains(q) }.prefix(8))
+    }
+
+    @ViewBuilder
+    private var composerAutocompleteBar: some View {
+        let slashes = slashItems
+        let files = fileMatches
+        if !slashes.isEmpty || !files.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(slashes, id: \.cmd) { item in
+                        Button {
+                            applySlashCommand(item.cmd)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(item.cmd)
+                                    .font(.caption.monospaced().weight(.semibold))
+                                    .foregroundStyle(DeckTheme.accent)
+                                Text(item.label)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color(.secondarySystemBackground), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ForEach(files) { file in
+                        Button {
+                            applyFileMention(file)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: file.isDirectory ? "folder.fill" : "doc.text")
+                                    .font(.caption2)
+                                    .foregroundStyle(DeckTheme.accent)
+                                Text(file.name)
+                                    .font(.caption.monospaced())
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color(.secondarySystemBackground), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .padding(.bottom, 2)
+        }
+    }
+
+    private func applySlashCommand(_ cmd: String) {
+        switch cmd {
+        case "/diff":
+            store.draftBySession[session.id] = nil
+            showDiff = true
+        case "/files":
+            store.draftBySession[session.id] = nil
+            showFiles = true
+        case "/terminal":
+            store.draftBySession[session.id] = nil
+            showTerminal = true
+        case "/clear":
+            store.draftBySession[session.id] = nil
+        default:
+            store.draftBySession[session.id] = "\(cmd) "
+        }
+    }
+
+    private func applyFileMention(_ file: FileEntry) {
+        if let atRange = currentDraft.range(of: "@", options: .backwards) {
+            let prefix = String(currentDraft[..<atRange.lowerBound])
+            let suffix = file.isDirectory ? "/" : ""
+            store.draftBySession[session.id] = "\(prefix)@\(file.name)\(suffix) "
+        }
     }
 
     private var draftBinding: Binding<String> {
@@ -202,6 +309,8 @@ struct SessionDetailView: View {
                 .padding(.vertical, 12)
                 .background(.bar)
             } else {
+                composerAutocompleteBar
+
                 HStack(alignment: .bottom, spacing: 10) {
                     Button {
                         dictation.toggle { spoken in
@@ -266,6 +375,13 @@ struct SessionDetailView: View {
             }
         }
         .background(DeckTheme.surface)
+        .task(id: session.id) {
+            workspaceFiles = []
+            guard !session.readOnly else { return }
+            if let res = try? await store.browseFiles(sessionId: session.id, path: "") {
+                workspaceFiles = res.entries ?? []
+            }
+        }
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

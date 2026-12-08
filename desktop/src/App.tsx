@@ -10,6 +10,7 @@ import { AddHostModal, PairPhoneModal } from "./components/Modals";
 import { SessionView } from "./components/SessionView";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_MONO, DEFAULT_SANS, ZOOM_STEP, clampZoom } from "./fonts";
+import { resolveLocale } from "./i18n";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { SplitResizer } from "./components/SplitResizer";
@@ -174,6 +175,8 @@ export function App() {
   }, [health?.deviceName, localToken, remoteHosts]);
 
   const activeHost = hosts.find((h) => h.id === activeHostId) || hosts[0];
+  const activeHostRef = useRef(activeHost);
+  activeHostRef.current = activeHost;
   const api = useMemo(
     () => new HubApi(activeHost.baseUrl, activeHost.token),
     [activeHost.baseUrl, activeHost.token]
@@ -305,7 +308,7 @@ export function App() {
   const connectHub = useCallback(async (overrideToken?: string, overrideHost?: HostProfile) => {
     const info = await getHubLocalInfo();
     setLocalInfo(info);
-    const target = overrideHost ?? activeHost;
+    const target = overrideHost ?? activeHostRef.current;
     const tok = overrideToken || (target.isLocal ? info.token || "" : target.token);
     if (!tok) {
       setIsConnected(false);
@@ -374,7 +377,7 @@ export function App() {
     } catch {
       setIsConnected(false);
     }
-  }, [activeHost, applyEvent]);
+  }, [applyEvent]);
 
   const bootstrap = useCallback(async (customDir?: string) => {
     const info = await startLocalHub(customDir);
@@ -386,19 +389,24 @@ export function App() {
         await connectHub(latest.token);
         return;
       }
-      if (i >= 4 && !latest.managedRunning && !latest.hubReachable) {
+      if (i >= 20 && !latest.managedRunning && !latest.hubReachable) {
         return;
       }
       await new Promise((r) => setTimeout(r, 250));
     }
   }, [connectHub]);
 
+  const didBootstrapRef = useRef(false);
   useEffect(() => {
-    void bootstrap();
+    if (!didBootstrapRef.current) {
+      didBootstrapRef.current = true;
+      void bootstrap();
+    }
     return () => {
       wsRef.current?.close();
     };
-  }, [bootstrap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openSession = async (sessionId: string) => {
     setSelectedSessionId(sessionId);
@@ -422,6 +430,7 @@ export function App() {
       {!sidebarCollapsed && (
         <>
           <Sidebar
+            locale={resolveLocale(appearance.locale)}
             width={sidebarWidth}
             deviceName={deviceName}
             isConnected={isConnected}

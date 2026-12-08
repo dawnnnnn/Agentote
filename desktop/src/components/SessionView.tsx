@@ -20,6 +20,7 @@ import type {
   AgentKind,
   ApprovalDecision,
   ApprovalRequest,
+  FileEntry,
   SessionSummary,
   TimelineEntry,
 } from "../types";
@@ -71,6 +72,11 @@ export function SessionView({
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
   const [takeOverAgent, setTakeOverAgent] = useState<AgentKind>("claude");
   const [takingOver, setTakingOver] = useState(false);
+  const [workspaceFiles, setWorkspaceFiles] = useState<FileEntry[]>([]);
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [menuDismissed, setMenuDismissed] = useState(false);
+  const [caretPos, setCaretPos] = useState(0);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.inspectorWidth"));
     const maxW = Math.max(1000, Math.floor(window.innerWidth * 0.72));
@@ -90,6 +96,93 @@ export function SessionView({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [entries.length]);
+
+  useEffect(() => {
+    setWorkspaceFiles([]);
+    if (session.readOnly) return;
+    let cancelled = false;
+    void api
+      .files(session.id, "")
+      .then((res) => {
+        if (!cancelled) setWorkspaceFiles(res.entries || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, session.id, session.readOnly]);
+
+  const SLASH_COMMANDS = useMemo(
+    () => [
+      { cmd: "/diff", desc: "打开代码变更 (Diff) 面板", kind: "ui" as const },
+      { cmd: "/files", desc: "打开工作区文件浏览器", kind: "ui" as const },
+      { cmd: "/terminal", desc: "打开终端面板", kind: "ui" as const },
+      { cmd: "/clear", desc: "清空当前输入框", kind: "ui" as const },
+      { cmd: "/status", desc: "询问当前任务状态", kind: "prompt" as const },
+      { cmd: "/compact", desc: "压缩当前会话上下文", kind: "prompt" as const },
+    ],
+    [],
+  );
+
+  const composerMenu = useMemo(() => {
+    if (menuDismissed || session.readOnly) return null;
+    const beforeCaret = draft.slice(0, caretPos || draft.length);
+    const slashMatch = beforeCaret.match(/^\/([^\s]*)$/);
+    if (slashMatch) {
+      const q = slashMatch[1].toLowerCase();
+      const items = SLASH_COMMANDS.filter((c) => c.cmd.slice(1).includes(q));
+      if (items.length === 0) return null;
+      return { type: "slash" as const, start: 0, end: beforeCaret.length, items };
+    }
+    const atMatch = beforeCaret.match(/(?:^|\s)@([^\s]*)$/);
+    if (atMatch) {
+      const q = atMatch[1].toLowerCase();
+      const tokenLen = atMatch[1].length + 1;
+      const start = beforeCaret.length - tokenLen;
+      const items = workspaceFiles
+        .filter((f) => f.name.toLowerCase().includes(q))
+        .slice(0, 8);
+      if (items.length === 0) return null;
+      return { type: "file" as const, start, end: beforeCaret.length, items };
+    }
+    return null;
+  }, [SLASH_COMMANDS, caretPos, draft, menuDismissed, session.readOnly, workspaceFiles]);
+
+  const applySlashCommand = (item: (typeof SLASH_COMMANDS)[number]) => {
+    if (item.cmd === "/clear") {
+      onChangeDraft("");
+    } else if (item.cmd === "/diff") {
+      setShowInspector(true);
+      setInspectorTab("diff");
+      onChangeDraft("");
+    } else if (item.cmd === "/files") {
+      setShowInspector(true);
+      setInspectorTab("files");
+      onChangeDraft("");
+    } else if (item.cmd === "/terminal") {
+      setShowInspector(true);
+      setInspectorTab("terminal");
+      onChangeDraft("");
+    } else {
+      onChangeDraft(`${item.cmd} `);
+    }
+    setMenuIndex(0);
+    setMenuDismissed(true);
+    composerRef.current?.focus();
+  };
+
+  const applyFileMention = (file: FileEntry, start: number, end: number) => {
+    const insert = `@${file.name}${file.isDirectory ? "/" : ""} `;
+    const next = draft.slice(0, start) + insert + draft.slice(end);
+    onChangeDraft(next);
+    setCaretPos(start + insert.length);
+    setMenuIndex(0);
+    setMenuDismissed(true);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.setSelectionRange(start + insert.length, start + insert.length);
+    });
+  };
 
   // Group consecutive tool calls into compact summary blocks (matching reference screenshot)
   const blocks = useMemo<RenderBlock[]>(() => {
@@ -590,14 +683,130 @@ export function SessionView({
                   </div>
                 </div>
               ) : (
-                <div className="composer-box" style={{ maxWidth: 720, margin: "0 auto", padding: "12px 16px" }}>
+                <div className="composer-box" style={{ maxWidth: 720, margin: "0 auto", padding: "12px 16px", position: "relative" }}>
+                  {composerMenu && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        bottom: "calc(100% + 8px)",
+                        background: "var(--bg-elevated, var(--bg-card))",
+                        border: "1px solid var(--border-subtle)",
+                        borderRadius: 12,
+                        boxShadow: "0 10px 28px rgba(0,0,0,0.22)",
+                        padding: 6,
+                        zIndex: 30,
+                        maxHeight: 240,
+                        overflowY: "auto",
+                      }}
+                    >
+                      {composerMenu.type === "slash"
+                        ? composerMenu.items.map((item, idx) => (
+                            <button
+                              key={item.cmd}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                applySlashCommand(item);
+                              }}
+                              style={{
+                                width: "100%",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                padding: "7px 10px",
+                                borderRadius: 8,
+                                border: "none",
+                                background: idx === menuIndex ? "var(--bg-hover)" : "transparent",
+                                color: "var(--text-primary)",
+                                cursor: "pointer",
+                                fontSize: 12.5,
+                                textAlign: "left",
+                              }}
+                            >
+                              <span style={{ fontFamily: "monospace", fontWeight: 600, color: "var(--accent)" }}>
+                                {item.cmd}
+                              </span>
+                              <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>{item.desc}</span>
+                            </button>
+                          ))
+                        : composerMenu.items.map((file, idx) => (
+                            <button
+                              key={file.path}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                applyFileMention(file, composerMenu.start, composerMenu.end);
+                              }}
+                              style={{
+                                width: "100%",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                padding: "7px 10px",
+                                borderRadius: 8,
+                                border: "none",
+                                background: idx === menuIndex ? "var(--bg-hover)" : "transparent",
+                                color: "var(--text-primary)",
+                                cursor: "pointer",
+                                fontSize: 12.5,
+                                textAlign: "left",
+                              }}
+                            >
+                              <span style={{ fontFamily: "monospace" }}>
+                                {file.isDirectory ? "📁 " : "📄 "}
+                                {file.name}
+                              </span>
+                              <span style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                                {file.isDirectory ? "DIR" : `${file.sizeBytes} B`}
+                              </span>
+                            </button>
+                          ))}
+                    </div>
+                  )}
                   <textarea
+                    ref={composerRef}
                     className="composer-textarea"
                     style={{ minHeight: 42, maxHeight: 130 }}
                     placeholder="输入指令、@引用文件或 / 快捷命令…"
                     value={draft}
-                    onChange={(e) => onChangeDraft(e.target.value)}
+                    onChange={(e) => {
+                      setCaretPos(e.target.selectionStart ?? e.target.value.length);
+                      setMenuDismissed(false);
+                      setMenuIndex(0);
+                      onChangeDraft(e.target.value);
+                    }}
+                    onClick={(e) => setCaretPos((e.target as HTMLTextAreaElement).selectionStart ?? draft.length)}
+                    onKeyUp={(e) => setCaretPos((e.target as HTMLTextAreaElement).selectionStart ?? draft.length)}
                     onKeyDown={(e) => {
+                      if (composerMenu && composerMenu.items.length > 0) {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          setMenuIndex((i) => (i + 1) % composerMenu.items.length);
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setMenuIndex((i) => (i - 1 + composerMenu.items.length) % composerMenu.items.length);
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setMenuDismissed(true);
+                          return;
+                        }
+                        if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                          e.preventDefault();
+                          const chosen = composerMenu.items[menuIndex] || composerMenu.items[0];
+                          if (composerMenu.type === "slash") {
+                            applySlashCommand(chosen as (typeof SLASH_COMMANDS)[number]);
+                          } else {
+                            applyFileMention(chosen as FileEntry, composerMenu.start, composerMenu.end);
+                          }
+                          return;
+                        }
+                      }
                       if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
                         void send();

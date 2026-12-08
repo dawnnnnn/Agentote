@@ -35,7 +35,7 @@ struct SidebarView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "plus")
                                     .font(.subheadline.weight(.semibold))
-                                Text("New Session")
+                                Text(store.l("新建会话", "New Session"))
                                     .font(.subheadline.weight(.medium))
                                 Spacer()
                             }
@@ -52,7 +52,7 @@ struct SidebarView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "iphone")
                                     .font(.subheadline.weight(.medium))
-                                Text("Pair device")
+                                Text(store.l("配对设备", "Pair device"))
                                     .font(.subheadline.weight(.medium))
                                 Spacer()
                             }
@@ -66,7 +66,7 @@ struct SidebarView: View {
 
                     // Devices section
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Devices")
+                        Text(store.l("设备", "Devices"))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 20)

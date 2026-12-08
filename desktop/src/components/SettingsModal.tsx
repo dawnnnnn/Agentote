@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Laptop, Palette, RefreshCw, Sparkles } from "lucide-react";
 import type { HubApi } from "../api";
-import { getHubLocalInfo } from "../api";
+import { getHubLocalInfo, getLaunchAgentStatus, setLaunchAgentEnabled } from "../api";
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts, loadAllSystemFonts } from "../fonts";
+import { resolveLocale, tr, type AppLocale } from "../i18n";
 import type {
   AppearanceSettings,
   ColorMode,
@@ -10,6 +11,7 @@ import type {
   FontStyle,
   HealthResponse,
   HubLocalInfo,
+  LaunchAgentStatus,
   PairInfoResponse,
 } from "../types";
 
@@ -56,12 +58,16 @@ export function SettingsModal({
   const [savedKeyMsg, setSavedKeyMsg] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const locale = resolveLocale(appearance.locale);
   const [customSans, setCustomSans] = useState("");
   const [fonts, setFonts] = useState(() => detectFonts());
   const zoom = appearance.zoom ?? 1;
+  const [launchStatus, setLaunchStatus] = useState<LaunchAgentStatus | null>(null);
+  const [launchBusy, setLaunchBusy] = useState(false);
 
   useEffect(() => {
     void loadAllSystemFonts().then(setFonts);
+    void getLaunchAgentStatus().then(setLaunchStatus).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -102,9 +108,9 @@ export function SettingsModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card wide settings-card" onClick={(e) => e.stopPropagation()}>
         <div className="settings-header">
-          <span className="settings-title">设置</span>
+          <span className="settings-title">{tr(locale, "设置", "Settings")}</span>
           <button className="btn" style={{ marginLeft: "auto" }} onClick={onClose}>
-            完成
+            {tr(locale, "完成", "Done")}
           </button>
         </div>
 
@@ -112,9 +118,9 @@ export function SettingsModal({
           <div className="settings-nav">
             {(
               [
-                ["devices", <Laptop size={15} key="i" />, "设备与 Hub"],
-                ["appearance", <Palette size={15} key="i" />, "外观与字体"],
-                ["updates", <Sparkles size={15} key="i" />, "版本更新"],
+                ["devices", <Laptop size={15} key="i" />, tr(locale, "设备与 Hub", "Devices & Hub")],
+                ["appearance", <Palette size={15} key="i" />, tr(locale, "外观与字体", "Appearance & Font")],
+                ["updates", <Sparkles size={15} key="i" />, tr(locale, "版本更新", "Updates")],
               ] as Array<[SettingsTab, React.ReactNode, string]>
             ).map(([id, icon, label]) => (
               <button
@@ -239,6 +245,62 @@ export function SettingsModal({
                     {copiedToken ? "已复制" : "复制 Token"}
                   </button>
                 </div>
+
+                {launchStatus?.supported && (
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: "var(--bg-card)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                      <div>
+                        <div style={{ fontWeight: 500 }}>
+                          {tr(locale, "后台常驻服务（开机自启）", "Background Service (Launch at Login)")}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>
+                          {tr(
+                            locale,
+                            "关闭桌面端后 Hub 仍保持运行，手机 iOS 端可随时连接",
+                            "Keep Hub running after closing Desktop so iOS stays connected"
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        className={`btn ${launchStatus.enabled ? "btn-primary" : ""}`}
+                        disabled={launchBusy}
+                        onClick={async () => {
+                          setLaunchBusy(true);
+                          try {
+                            const next = await setLaunchAgentEnabled(!launchStatus.enabled, dir);
+                            setLaunchStatus(next);
+                            if (!next.enabled) {
+                              await onStartHub(dir);
+                            } else {
+                              setTimeout(() => void onReconnect(), 800);
+                            }
+                          } finally {
+                            setLaunchBusy(false);
+                          }
+                        }}
+                      >
+                        {launchBusy
+                          ? tr(locale, "处理中…", "Updating…")
+                          : launchStatus.enabled
+                            ? tr(locale, "已开启", "Enabled")
+                            : tr(locale, "未开启", "Disabled")}
+                      </button>
+                    </div>
+                    {launchStatus.error && (
+                      <div style={{ fontSize: 11.5, color: "var(--danger)" }}>{launchStatus.error}</div>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
@@ -403,16 +465,42 @@ export function SettingsModal({
             {tab === "appearance" && (
               <>
                 <section className="settings-section">
-                  <div className="settings-section-title">主题</div>
+                  <div className="settings-section-title">{tr(locale, "语言", "Language")}</div>
                   <div className="settings-group">
                     <div className="settings-row">
-                      <div className="settings-row-label">颜色模式</div>
+                      <div className="settings-row-label">{tr(locale, "界面语言", "Interface Language")}</div>
                       <div className="segmented">
                         {(
                           [
-                            ["system", "跟随系统"],
-                            ["dark", "深色"],
-                            ["light", "浅色"],
+                            ["system", tr(locale, "跟随系统", "System")],
+                            ["zh-CN", "简体中文"],
+                            ["en", "English"],
+                          ] as Array<[AppLocale, string]>
+                        ).map(([lang, label]) => (
+                          <button
+                            key={lang}
+                            className={(appearance.locale || "system") === lang ? "on" : ""}
+                            onClick={() => onChangeAppearance({ ...appearance, locale: lang })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="settings-section">
+                  <div className="settings-section-title">{tr(locale, "主题", "Theme")}</div>
+                  <div className="settings-group">
+                    <div className="settings-row">
+                      <div className="settings-row-label">{tr(locale, "颜色模式", "Color Mode")}</div>
+                      <div className="segmented">
+                        {(
+                          [
+                            ["system", tr(locale, "跟随系统", "System")],
+                            ["dark", tr(locale, "深色", "Dark")],
+                            ["light", tr(locale, "浅色", "Light")],
                           ] as Array<[ColorMode, string]>
                         ).map(([mode, label]) => (
                           <button
@@ -426,7 +514,7 @@ export function SettingsModal({
                       </div>
                     </div>
                     <div className="settings-row">
-                      <div className="settings-row-label">代码块与 Diff 主题</div>
+                      <div className="settings-row-label">{tr(locale, "代码块与 Diff 主题", "Code & Diff Theme")}</div>
                       <select
                         className="settings-select"
                         value={appearance.editorTheme}
