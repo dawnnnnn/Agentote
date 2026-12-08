@@ -1,4 +1,4 @@
-export type AgentKind = "claude" | "codex" | "antigravity";
+export type AgentKind = "claude" | "codex" | "antigravity" | "deepseek";
 
 export type SessionStatus =
   | "idle"
@@ -166,14 +166,26 @@ export interface LaunchAgentStatus {
 }
 
 export type ColorMode = "system" | "dark" | "light";
-export type EditorTheme = "midnight" | "monokai" | "onedark" | "github-light";
+export type EditorTheme = "midnight" | "monokai" | "onedark" | "github-light" | "one-light" | "nord";
 export type FontStyle = "system" | "serif" | "mono";
+export type ChatWidthMode = "compact" | "medium" | "wide";
 
 export interface AppearanceSettings {
   colorMode: ColorMode;
   editorTheme: EditorTheme;
+  lightEditorTheme?: EditorTheme;
+  darkEditorTheme?: EditorTheme;
   fontStyle: FontStyle;
   fontSize: number;
+  /** 回复正文字体（用于 Agent 回复与 Markdown 阅读） */
+  replyFontStyle?: FontStyle;
+  replyFontFamily?: string;
+  /** 对话宽度：紧凑 / 适中 / 宽屏 */
+  chatWidth?: ChatWidthMode;
+  /** 是否在会话列表显示 Harness 专属图标 */
+  showHarnessIcons?: boolean;
+  /** 代码字体大小 (px) */
+  codeFontSize?: number;
   /** 界面语言（system 跟随系统 / zh-CN / en） */
   locale?: "system" | "zh-CN" | "en";
   /** 自定义界面字体（CSS font-family），为空则使用 fontStyle 预设 */
@@ -184,6 +196,11 @@ export interface AppearanceSettings {
   zoom?: number;
   /** 是否启用顶部灵动岛悬浮窗 */
   notchEnabled?: boolean;
+  /** 通知偏好 */
+  notifyOnComplete?: boolean;
+  notifySoundOnApproval?: boolean;
+  /** 实时同步移动端草稿 */
+  syncMobileDraft?: boolean;
 }
 
 export type TimelineEntry =

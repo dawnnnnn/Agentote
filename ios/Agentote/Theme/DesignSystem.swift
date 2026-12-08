@@ -28,9 +28,41 @@ enum DeckTheme {
         light: .white,
         dark: UIColor(red: 0x14 / 255.0, green: 0x13 / 255.0, blue: 0x17 / 255.0, alpha: 1)
     )
+    static let surfaceContainerLowest = adaptive(
+        light: .white,
+        dark: UIColor(red: 0x0F / 255.0, green: 0x0D / 255.0, blue: 0x11 / 255.0, alpha: 1)
+    )
+    static let surfaceContainerLow = adaptive(
+        light: UIColor(red: 0xFA / 255.0, green: 0xF8 / 255.0, blue: 0xFC / 255.0, alpha: 1),
+        dark: UIColor(red: 0x1D / 255.0, green: 0x1B / 255.0, blue: 0x1F / 255.0, alpha: 1)
+    )
     static let surfaceContainer = adaptive(
         light: UIColor(red: 0xF5 / 255.0, green: 0xF2 / 255.0, blue: 0xF8 / 255.0, alpha: 1),
         dark: UIColor(red: 0x21 / 255.0, green: 0x1F / 255.0, blue: 0x23 / 255.0, alpha: 1)
+    )
+    static let surfaceContainerHigh = adaptive(
+        light: UIColor(red: 0xEF / 255.0, green: 0xEB / 255.0, blue: 0xF4 / 255.0, alpha: 1),
+        dark: UIColor(red: 0x2B / 255.0, green: 0x29 / 255.0, blue: 0x2E / 255.0, alpha: 1)
+    )
+    static let surfaceContainerHighest = adaptive(
+        light: UIColor(red: 0xE8 / 255.0, green: 0xE3 / 255.0, blue: 0xEF / 255.0, alpha: 1),
+        dark: UIColor(red: 0x36 / 255.0, green: 0x34 / 255.0, blue: 0x38 / 255.0, alpha: 1)
+    )
+    static let tertiaryContainer = adaptive(
+        light: UIColor(red: 0xEF / 255.0, green: 0xE5 / 255.0, blue: 0x88 / 255.0, alpha: 1),
+        dark: UIColor(red: 0x4D / 255.0, green: 0x48 / 255.0, blue: 0x00 / 255.0, alpha: 1)
+    )
+    static let onTertiaryContainer = adaptive(
+        light: UIColor(red: 0x1F / 255.0, green: 0x1C / 255.0, blue: 0x00 / 255.0, alpha: 1),
+        dark: UIColor(red: 0xEF / 255.0, green: 0xE5 / 255.0, blue: 0x88 / 255.0, alpha: 1)
+    )
+    static let errorContainer = adaptive(
+        light: UIColor(red: 0xFF / 255.0, green: 0xDA / 255.0, blue: 0xD6 / 255.0, alpha: 1),
+        dark: UIColor(red: 0x93 / 255.0, green: 0x00 / 255.0, blue: 0x0A / 255.0, alpha: 1)
+    )
+    static let onErrorContainer = adaptive(
+        light: UIColor(red: 0x41 / 255.0, green: 0x00 / 255.0, blue: 0x02 / 255.0, alpha: 1),
+        dark: UIColor(red: 0xFF / 255.0, green: 0xDA / 255.0, blue: 0xD6 / 255.0, alpha: 1)
     )
     static let outlineVariant = adaptive(
         light: UIColor(red: 0xCB / 255.0, green: 0xC4 / 255.0, blue: 0xD0 / 255.0, alpha: 1),
@@ -40,6 +72,7 @@ enum DeckTheme {
     static let claudeColor = Color(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0)
     static let antigravityColor = Color(red: 0x7B / 255.0, green: 0x68 / 255.0, blue: 0xA6 / 255.0)
     static let codexColor = Color(red: 0x10 / 255.0, green: 0xA3 / 255.0, blue: 0x7F / 255.0)
+    static let deepseekColor = Color(red: 0x4D / 255.0, green: 0x6B / 255.0, blue: 0xFE / 255.0)
 
     static let attention = Color(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0)
     static let running = Color(red: 0x7B / 255.0, green: 0x68 / 255.0, blue: 0xA6 / 255.0)
@@ -51,6 +84,7 @@ enum DeckTheme {
         case .claude: return claudeColor
         case .antigravity: return antigravityColor
         case .codex: return codexColor
+        case .deepseek: return deepseekColor
         }
     }
 
@@ -63,6 +97,18 @@ enum DeckTheme {
         case .idle: return .secondary
         }
     }
+}
+
+enum DeckTypography {
+    static let headlineLg = Font.system(size: 26, weight: .semibold, design: .rounded)
+    static let headlineMd = Font.system(size: 22, weight: .semibold, design: .rounded)
+    static let titleLg = Font.system(size: 18, weight: .semibold, design: .rounded)
+    static let titleMd = Font.system(size: 16, weight: .semibold)
+    static let bodyMd = Font.system(size: 15, weight: .regular)
+    static let bodySm = Font.system(size: 14, weight: .regular)
+    static let labelMd = Font.system(size: 13, weight: .medium)
+    static let monoMd = Font.system(size: 14, weight: .medium, design: .monospaced)
+    static let monoSm = Font.system(size: 13, weight: .regular, design: .monospaced)
 }
 
 struct StatusPill: View {
@@ -145,6 +191,34 @@ struct AgentIconView: View {
                         style: StrokeStyle(lineWidth: max(1.2, size * 0.10))
                     )
                 }
+
+            case .deepseek:
+                // DeepSeek whale/wave mark
+                var wave = Path()
+                wave.move(to: CGPoint(x: w * 0.14, y: h * 0.56))
+                wave.addCurve(
+                    to: CGPoint(x: w * 0.62, y: h * 0.34),
+                    control1: CGPoint(x: w * 0.25, y: h * 0.32),
+                    control2: CGPoint(x: w * 0.44, y: h * 0.25)
+                )
+                wave.addCurve(
+                    to: CGPoint(x: w * 0.88, y: h * 0.26),
+                    control1: CGPoint(x: w * 0.72, y: h * 0.39),
+                    control2: CGPoint(x: w * 0.80, y: h * 0.34)
+                )
+                wave.addCurve(
+                    to: CGPoint(x: w * 0.52, y: h * 0.72),
+                    control1: CGPoint(x: w * 0.84, y: h * 0.50),
+                    control2: CGPoint(x: w * 0.72, y: h * 0.68)
+                )
+                wave.addCurve(
+                    to: CGPoint(x: w * 0.14, y: h * 0.56),
+                    control1: CGPoint(x: w * 0.35, y: h * 0.75),
+                    control2: CGPoint(x: w * 0.22, y: h * 0.68)
+                )
+                ctx.stroke(wave, with: .color(color), style: StrokeStyle(lineWidth: max(1.3, size * 0.11), lineCap: .round, lineJoin: .round))
+                let eye = CGRect(x: w * 0.56, y: h * 0.44, width: size * 0.13, height: size * 0.13)
+                ctx.fill(Path(ellipseIn: eye), with: .color(color))
 
             case .antigravity:
                 // Antigravity smooth curved A-arch

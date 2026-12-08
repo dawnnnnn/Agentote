@@ -4,6 +4,7 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
     case claude
     case antigravity
     case codex
+    case deepseek
 
     var id: String { rawValue }
 
@@ -12,6 +13,7 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         case .claude: return "Claude Code"
         case .antigravity: return "Antigravity"
         case .codex: return "Codex"
+        case .deepseek: return "DeepSeek Harness"
         }
     }
 
@@ -20,6 +22,7 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         case .claude: return "Claude"
         case .antigravity: return "AGY"
         case .codex: return "Codex"
+        case .deepseek: return "DeepSeek"
         }
     }
 
@@ -28,6 +31,7 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         case .claude: return "sparkles"
         case .antigravity: return "atom"
         case .codex: return "terminal.fill"
+        case .deepseek: return "waveform.path"
         }
     }
 }

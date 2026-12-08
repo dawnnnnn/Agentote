@@ -24,6 +24,24 @@ final class AppStore {
     var colorMode: String {
         didSet { UserDefaults.standard.set(colorMode, forKey: "agentote.colorMode") }
     }
+    var showHarnessIcons: Bool {
+        didSet { UserDefaults.standard.set(showHarnessIcons, forKey: "agentote.showHarnessIcons") }
+    }
+    var sessionMode: String {
+        didSet { UserDefaults.standard.set(sessionMode, forKey: "agentote.sessionMode") }
+    }
+    var preferredFontName: String {
+        didSet { UserDefaults.standard.set(preferredFontName, forKey: "agentote.preferredFontName") }
+    }
+    var notifyOnComplete: Bool {
+        didSet { UserDefaults.standard.set(notifyOnComplete, forKey: "agentote.notifyOnComplete") }
+    }
+    var liveActivityEnabled: Bool {
+        didSet { UserDefaults.standard.set(liveActivityEnabled, forKey: "agentote.liveActivityEnabled") }
+    }
+    var backgroundMirrorEnabled: Bool {
+        didSet { UserDefaults.standard.set(backgroundMirrorEnabled, forKey: "agentote.backgroundMirrorEnabled") }
+    }
     var hosts: [HostProfile] {
         didSet {
             if let data = try? JSONEncoder().encode(hosts) {
@@ -68,6 +86,12 @@ final class AppStore {
         self.appLockEnabled = UserDefaults.standard.bool(forKey: "agentote.appLock")
         self.appLocale = UserDefaults.standard.string(forKey: "agentote.locale") ?? "system"
         self.colorMode = UserDefaults.standard.string(forKey: "agentote.colorMode") ?? "system"
+        self.showHarnessIcons = UserDefaults.standard.object(forKey: "agentote.showHarnessIcons") as? Bool ?? true
+        self.sessionMode = UserDefaults.standard.string(forKey: "agentote.sessionMode") ?? "project"
+        self.preferredFontName = UserDefaults.standard.string(forKey: "agentote.preferredFontName") ?? "Commissioner"
+        self.notifyOnComplete = UserDefaults.standard.object(forKey: "agentote.notifyOnComplete") as? Bool ?? true
+        self.liveActivityEnabled = UserDefaults.standard.object(forKey: "agentote.liveActivityEnabled") as? Bool ?? true
+        self.backgroundMirrorEnabled = UserDefaults.standard.object(forKey: "agentote.backgroundMirrorEnabled") as? Bool ?? true
 
         let initialHosts: [HostProfile]
         if let data = UserDefaults.standard.data(forKey: "agentote.hosts"),

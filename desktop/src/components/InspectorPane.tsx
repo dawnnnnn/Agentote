@@ -1,6 +1,17 @@
-import { useEffect, useState } from "react";
-import { marked } from "marked";
-import { FileCode2, Folder, RefreshCw, Sparkles, Terminal, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { detectLanguage, highlightLine } from "../highlight";
+import { renderMarkdownWithMermaid } from "../mermaid";
+import {
+  FileCode2,
+  Folder,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
 import type { HubApi } from "../api";
 import type {
   ArtifactItem,
@@ -17,7 +28,9 @@ interface InspectorPaneProps {
   api: HubApi;
   session: SessionSummary;
   activeTab: InspectorTab;
+  fileRequest?: { path: string; seq: number } | null;
   onChangeTab: (tab: InspectorTab) => void;
+  onToggleWide?: () => void;
   onClose: () => void;
 }
 
@@ -26,12 +39,17 @@ export function InspectorPane({
   api,
   session,
   activeTab,
+  fileRequest,
   onChangeTab,
+  onToggleWide,
   onClose,
 }: InspectorPaneProps) {
+  const isWidened = width >= 660;
+  const [refreshTick, setRefreshTick] = useState(0);
+
   return (
     <aside className="inspector-pane" style={{ width }}>
-      <div className="inspector-tabs" data-tauri-drag-region style={{ padding: "11px 14px" }}>
+      <div className="inspector-tabs" data-tauri-drag-region>
         <button
           className={`inspector-tab ${activeTab === "diff" ? "active" : ""}`}
           onClick={() => onChangeTab("diff")}
@@ -65,19 +83,65 @@ export function InspectorPane({
           </button>
         )}
 
-        <button
-          className="icon-btn"
-          style={{ marginLeft: "auto" }}
-          onClick={onClose}
-          title="收起右侧面板"
-        >
-          <X size={14} />
-        </button>
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4 }}>
+          {isWidened && (
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 11.5,
+                padding: "3px 10px",
+                borderRadius: 999,
+                background: "var(--bg-card)",
+                color: "var(--accent)",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {width}px · 宽屏阅读
+            </span>
+          )}
+          {onToggleWide && (
+            <button
+              className="icon-btn"
+              onClick={onToggleWide}
+              title={isWidened ? "恢复默认宽度" : "宽屏阅读 (760px)"}
+            >
+              {isWidened ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          )}
+          <button
+            className="icon-btn"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            title="刷新面板"
+          >
+            <RefreshCw size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => onChangeTab(activeTab === "files" ? "diff" : "files")}
+            title="更多操作"
+          >
+            <MoreHorizontal size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={onClose}
+            title="收起右侧面板"
+          >
+            <X size={14} />
+          </button>
+        </div>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div key={refreshTick} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
         {activeTab === "diff" && <DiffSubView api={api} session={session} />}
-        {activeTab === "files" && <FilesSubView api={api} sessionId={session.id} />}
+        {activeTab === "files" && (
+          <FilesSubView
+            api={api}
+            sessionId={session.id}
+            isWidened={isWidened}
+            fileRequest={fileRequest}
+          />
+        )}
         {activeTab === "terminal" && <TerminalSubView api={api} sessionId={session.id} />}
         {activeTab === "artifacts" && <ArtifactsSubView api={api} sessionId={session.id} />}
       </div>
@@ -223,14 +287,43 @@ function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary })
   );
 }
 
-function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
+function FilesSubView({
+  api,
+  sessionId,
+  isWidened,
+  fileRequest,
+}: {
+  api: HubApi;
+  sessionId: string;
+  isWidened?: boolean;
+  fileRequest?: { path: string; seq: number } | null;
+}) {
   const [res, setRes] = useState<FileBrowserResult | null>(null);
   const [rawMode, setRawMode] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const load = (p: string) => {
     setRawMode(false);
-    void api.files(sessionId, p).then(setRes);
+    setError(null);
+    void api
+      .files(sessionId, p)
+      .then(setRes)
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   };
-  useEffect(() => load(""), [sessionId]);
+  useEffect(() => {
+    if (fileRequest?.path) {
+      load(fileRequest.path);
+    } else {
+      load("");
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (fileRequest?.path) {
+      load(fileRequest.path);
+    }
+  }, [fileRequest?.seq]);
 
   const goUp = () => {
     if (!res?.currentPath) return;
@@ -240,6 +333,19 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
   };
 
   const isMarkdown = Boolean(res?.currentPath && /\.md$/i.test(res.currentPath));
+  const lang = useMemo(
+    () => (res?.currentPath ? detectLanguage(res.currentPath) : "text"),
+    [res?.currentPath]
+  );
+  const highlightedLines = useMemo(() => {
+    if (!res?.fileContent || res.isBinary || (isMarkdown && !rawMode)) return null;
+    const rawLines = res.fileContent.split("\n");
+    const capped = rawLines.length > 4000 ? rawLines.slice(0, 4000) : rawLines;
+    return {
+      lines: capped.map((line) => highlightLine(line, lang)),
+      truncatedLines: rawLines.length > 4000,
+    };
+  }, [isMarkdown, lang, rawMode, res?.fileContent, res?.isBinary]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
@@ -261,6 +367,20 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
         <span className="truncate" style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", flex: 1 }}>
           /{res?.currentPath || ""}
         </span>
+        {!res?.entries && !res?.isBinary && res?.fileContent && lang !== "text" && (
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: "var(--bg-card)",
+              color: "var(--accent)",
+            }}
+          >
+            {lang}
+          </span>
+        )}
         {isMarkdown && res?.fileContent && (
           <button className="btn" onClick={() => setRawMode((v) => !v)}>
             {rawMode ? "阅读视图" : "源码"}
@@ -268,7 +388,14 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
         )}
       </div>
       <div style={{ flex: 1, overflow: "auto", padding: 14 }}>
-        {res?.entries ? (
+        {error ? (
+          <div style={{ padding: 20, textAlign: "center", color: "var(--text-secondary)", fontSize: 13 }}>
+            <div style={{ color: "var(--danger)", marginBottom: 10 }}>无法打开路径：{error}</div>
+            <button className="btn" onClick={() => load("")}>
+              返回工作区根目录
+            </button>
+          </div>
+        ) : res?.entries ? (
           res.entries.map((entry) => (
             <button
               key={entry.path}
@@ -285,8 +412,37 @@ function FilesSubView({ api, sessionId }: { api: HubApi; sessionId: string }) {
         ) : isMarkdown && !rawMode && res?.fileContent ? (
           <div
             className="markdown-prose"
-            dangerouslySetInnerHTML={{ __html: marked.parse(res.fileContent) as string }}
+            style={isWidened ? { width: "100%", padding: "8px 12px" } : undefined}
+            onClick={(e) => {
+              const btn = (e.target as HTMLElement | null)?.closest(".md-code-copy") as HTMLButtonElement | null;
+              if (btn) {
+                e.preventDefault();
+                void navigator.clipboard.writeText(btn.getAttribute("data-copy-code") || "");
+                btn.textContent = "已复制";
+                setTimeout(() => {
+                  btn.textContent = "复制";
+                }, 1400);
+              }
+            }}
+            dangerouslySetInnerHTML={{ __html: renderMarkdownWithMermaid(res.fileContent) }}
           />
+        ) : highlightedLines ? (
+          <div className="code-viewer">
+            {highlightedLines.lines.map((htmlLine, idx) => (
+              <div key={idx} className="code-line">
+                <span className="code-ln">{idx + 1}</span>
+                <span
+                  className="code-src"
+                  dangerouslySetInnerHTML={{ __html: htmlLine || " " }}
+                />
+              </div>
+            ))}
+            {highlightedLines.truncatedLines && (
+              <div style={{ padding: "8px 14px", color: "var(--text-muted)", fontSize: 12 }}>
+                … 文件超过 4000 行，仅高亮前 4000 行
+              </div>
+            )}
+          </div>
         ) : (
           <pre
             style={{

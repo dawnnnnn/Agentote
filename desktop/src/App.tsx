@@ -82,7 +82,7 @@ export function App() {
       colorMode: "system",
       editorTheme: "midnight",
       fontStyle: "system",
-      fontSize: 13.5,
+      fontSize: 15,
     };
   });
 
@@ -116,16 +116,24 @@ export function App() {
       ? `${appearance.fontFamily}, ${fontMap.system}`
       : fontMap[appearance.fontStyle];
     root.style.setProperty("--font-sans", sans);
+    const replySans = appearance.replyFontFamily
+      ? `${appearance.replyFontFamily}, ${fontMap.system}`
+      : fontMap[appearance.replyFontStyle || "system"];
+    root.style.setProperty("--font-reply", replySans);
     root.style.setProperty(
       "--font-mono",
       appearance.monoFamily ? `${appearance.monoFamily}, ${DEFAULT_MONO}` : DEFAULT_MONO,
     );
     root.style.setProperty("--font-size-base", `${appearance.fontSize}px`);
+    root.style.setProperty("--font-size-code", `${appearance.codeFontSize ?? 13}px`);
   }, [
     appearance.editorTheme,
     appearance.fontStyle,
     appearance.fontSize,
     appearance.fontFamily,
+    appearance.replyFontStyle,
+    appearance.replyFontFamily,
+    appearance.codeFontSize,
     appearance.monoFamily,
   ]);
 
@@ -491,6 +499,7 @@ export function App() {
             sessions={sessions}
             workspaces={workspaces}
             selectedSessionId={selectedSessionId}
+            showHarnessIcons={appearance.showHarnessIcons ?? true}
             onSelectSession={(sid) => void openSession(sid)}
             onSelectHost={(hostId) => {
               const target = hosts.find((h) => h.id === hostId);
@@ -547,6 +556,7 @@ export function App() {
             onCancel={() => api.cancelSession(selectedSession.id)}
             sidebarCollapsed={sidebarCollapsed}
             onExpandSidebar={() => setSidebarCollapsed(false)}
+            chatWidth={appearance.chatWidth || "medium"}
             onTakeOver={async (targetAgent, contextPrompt) => {
               const { session: created } = await api.createSession({
                 agent: targetAgent,
@@ -618,8 +628,10 @@ export function App() {
           pairInfo={pairInfo}
           localInfo={localInfo}
           isConnected={isConnected}
+          mobileClients={mobileClients}
           appearance={appearance}
           onChangeAppearance={setAppearance}
+          onPairInfoChange={setPairInfo}
           onStartHub={(dir) => bootstrap(dir)}
           onStopHub={async () => {
             wsRef.current?.close();

@@ -46,6 +46,7 @@ interface SidebarProps {
   sessions: SessionSummary[];
   workspaces: WorkspaceOption[];
   selectedSessionId: string | null;
+  showHarnessIcons?: boolean;
   onSelectSession: (sessionId: string) => void;
   onSelectHost: (hostId: string) => void;
   onNewSession: (cwd?: string) => void;
@@ -68,6 +69,7 @@ export function Sidebar({
   sessions,
   workspaces,
   selectedSessionId,
+  showHarnessIcons = true,
   onSelectSession,
   onSelectHost,
   onNewSession,
@@ -282,7 +284,11 @@ export function Sidebar({
                   onClick={() => onSelectSession(s.id)}
                   title={`${projName} · ${s.title}`}
                 >
-                  <AgentIcon agent={s.agent} size={14} />
+                  {showHarnessIcons ? (
+                    <AgentIcon agent={s.agent} size={14} />
+                  ) : (
+                    <span className="status-dot" style={{ background: "var(--text-muted)" }} />
+                  )}
                   <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
                     <div className="truncate">{s.title}</div>
                     {projName && (
@@ -380,7 +386,11 @@ export function Sidebar({
                           className={`session-item ${s.id === selectedSessionId ? "active" : ""}`}
                           onClick={() => onSelectSession(s.id)}
                         >
-                          <AgentIcon agent={s.agent} size={14} />
+                          {showHarnessIcons ? (
+                            <AgentIcon agent={s.agent} size={14} />
+                          ) : (
+                            <span className="status-dot" style={{ background: "var(--text-muted)" }} />
+                          )}
                           <span className="truncate" style={{ flex: 1 }}>
                             {s.title}
                           </span>

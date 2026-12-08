@@ -50,18 +50,23 @@ struct RootView: View {
                                 newSessionCwd = cwd
                                 showNewSession = true
                             },
-                            onOpenSettings: { showSettings = true }
+                            onOpenSettings: { showSettings = true },
+                            onCloseSidebar: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
+                                    isSidebarOpen = false
+                                }
+                            }
                         )
                         .frame(width: sidebarWidth)
                         .frame(maxHeight: .infinity)
 
                         mainDetailContent(showMenuButton: true)
                             .frame(width: geo.size.width, height: geo.size.height)
-                            .clipShape(RoundedRectangle(cornerRadius: progress * 24, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: progress * 28, style: .continuous))
                             .overlay {
                                 if progress > 0.01 {
-                                    Color.black.opacity(0.32 * progress)
-                                        .clipShape(RoundedRectangle(cornerRadius: progress * 24, style: .continuous))
+                                    Color.clear
+                                        .contentShape(Rectangle())
                                         .onTapGesture {
                                             withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
                                                 isSidebarOpen = false
@@ -69,7 +74,7 @@ struct RootView: View {
                                         }
                                 }
                             }
-                            .shadow(color: .black.opacity(0.28 * progress), radius: 16, x: -4)
+                            .shadow(color: .black.opacity(0.18 * progress), radius: 22, x: -6)
                             .offset(x: currentOffset)
                             .gesture(
                                 DragGesture(minimumDistance: 16)
@@ -134,49 +139,71 @@ struct RootView: View {
                     } : nil
                 )
             } else {
-                ContentUnavailableView {
-                    Label("Agentote", systemImage: "rectangle.stack.badge.play")
-                } description: {
-                    Text("Select a project session from the sidebar, or tap + to dispatch a new task to your Mac mini.")
-                } actions: {
-                    if store.token.isEmpty {
-                        Button("Pair Mac mini") { showSettings = true }
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("New Session") {
-                            newSessionCwd = nil
-                            showNewSession = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                .toolbar {
-                    if showMenuButton {
-                        ToolbarItem(placement: .topBarLeading) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        if showMenuButton {
                             Button {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
                                     isSidebarOpen.toggle()
                                 }
                             } label: {
                                 Image(systemName: "line.3.horizontal")
-                                    .font(.body.weight(.medium))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 36, height: 36)
+                                    .background(DeckTheme.surfaceContainer.opacity(0.85), in: Circle())
                             }
+                            .buttonStyle(.plain)
                         }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Agentote")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            HStack(spacing: 5) {
                                 Circle()
                                     .fill(store.isConnected ? DeckTheme.success : (store.isConnecting ? DeckTheme.attention : DeckTheme.danger))
                                     .frame(width: 7, height: 7)
                                 Text(store.isConnecting ? "Connecting" : (store.isConnected ? store.deviceDisplayName : "Offline"))
-                                    .font(.caption.weight(.medium))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
+                        Spacer()
+                        Button {
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, height: 36)
+                                .background(DeckTheme.surfaceContainer.opacity(0.85), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial)
+
+                    ContentUnavailableView {
+                        Label("Agentote", systemImage: "rectangle.stack.badge.play")
+                    } description: {
+                        Text("从左侧抽屉选择一个项目会话，或点击下方按钮新建任务。")
+                    } actions: {
+                        if store.token.isEmpty {
+                            Button("配对设备") { showSettings = true }
+                                .buttonStyle(.borderedProminent)
+                        } else {
+                            Button("新建会话") {
+                                newSessionCwd = nil
+                                showNewSession = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .background(DeckTheme.surface)
+                .toolbar(.hidden, for: .navigationBar)
             }
         }
     }

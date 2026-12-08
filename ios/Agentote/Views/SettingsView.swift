@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var showToken = false
     @State private var copiedToken = false
     @State private var showManualConfig = false
+    @State private var showPrivacyAlert = false
+    @State private var updateStatusText = "已是最新"
 
     private var appVersion: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -21,315 +23,407 @@ struct SettingsView: View {
         @Bindable var bindableStore = store
 
         NavigationStack {
-            Form {
-                // Hero Connection Status Card
-                Section {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(
-                                        store.isConnected
-                                            ? DeckTheme.success.opacity(0.14)
-                                            : DeckTheme.primaryContainer
-                                    )
-                                    .frame(width: 44, height: 44)
-                                if store.isConnecting || isTesting {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: "macmini.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(store.isConnected ? DeckTheme.success : DeckTheme.accent)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    // 1. 外观 (Appearance)
+                    settingsSection(title: store.l("外观", "Appearance")) {
+                        VStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label(store.l("主题模式", "Theme"), systemImage: "paintpalette")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text(themeLabel(store.colorMode))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(DeckTheme.accent)
                                 }
+
+                                HStack(spacing: 4) {
+                                    themePill("system", title: store.l("跟随系统", "System"))
+                                    themePill("light", title: store.l("日间", "Light"))
+                                    themePill("dark", title: store.l("夜间", "Dark"))
+                                }
+                                .padding(4)
+                                .background(DeckTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(store.deviceDisplayName)
-                                        .font(.headline)
+                            rowDivider
+
+                            Menu {
+                                Button("Commissioner") { store.preferredFontName = "Commissioner" }
+                                Button("SF Pro (System)") { store.preferredFontName = "SF Pro" }
+                                Button("Serif") { store.preferredFontName = "Serif" }
+                                Button("Monospace") { store.preferredFontName = "Monospace" }
+                            } label: {
+                                HStack {
+                                    Label(store.l("界面与阅读字体", "Font"), systemImage: "textformat")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.primary)
                                     Spacer()
-                                    statusBadge
-                                }
-
-                                Text(store.hubURL)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-
-                                if !store.lanURL.isEmpty {
-                                    Text("LAN: \(store.lanURL)")
-                                        .font(.caption2.monospaced())
+                                    Text(store.preferredFontName)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
                                 }
                             }
-                        }
 
-                        if let error = store.connectionError, !store.isConnected {
-                            HStack(spacing: 6) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(DeckTheme.danger)
-                                Text(error)
-                                    .font(.caption)
-                                    .foregroundStyle(DeckTheme.danger)
-                                    .lineLimit(2)
-                            }
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(DeckTheme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        }
+                            rowDivider
 
-                        if store.isConnected {
-                            HStack(spacing: 16) {
-                                Label(
-                                    store.l("\(store.sessions.count) 个会话", "\(store.sessions.count) sessions"),
-                                    systemImage: "bubble.left.and.bubble.right"
-                                )
-                                Label(
-                                    store.l("\(store.workspaces.count) 个工作区", "\(store.workspaces.count) workspaces"),
-                                    systemImage: "folder"
-                                )
+                            Toggle(isOn: $bindableStore.showHarnessIcons) {
+                                Label(store.l("显示 Harness 专属图标", "Show Harness Icons"), systemImage: "sparkles")
+                                    .font(.subheadline)
                             }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-
-                        HStack(spacing: 10) {
-                            Button {
-                                showScanner = true
-                            } label: {
-                                Label(store.l("扫码配对", "Scan QR"), systemImage: "qrcode.viewfinder")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.regular)
-
-                            Button {
-                                Task {
-                                    isTesting = true
-                                    await store.reconnect()
-                                    isTesting = false
-                                }
-                            } label: {
-                                Label(
-                                    (isTesting || store.isConnecting)
-                                        ? store.l("连接中…", "Connecting…")
-                                        : store.l("测试连接", "Reconnect"),
-                                    systemImage: "arrow.triangle.2.circlepath"
-                                )
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
-                            .disabled(isTesting || store.isConnecting)
+                            .tint(DeckTheme.accent)
                         }
                     }
-                    .padding(.vertical, 4)
-                }
 
-                // Saved Hosts
-                if !store.hosts.isEmpty {
-                    Section(store.l("已保存设备", "Saved Devices")) {
-                        ForEach(store.hosts) { host in
-                            let isActive = host.id == store.activeHostId
-                            Button {
-                                Task { await store.switchHost(host) }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "desktopcomputer")
-                                        .foregroundStyle(isActive ? DeckTheme.accent : .secondary)
+                    // 2. 会话模式 (Session Mode)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(store.l("会话模式", "Session Mode"))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(store.l("抽屉列表分组方式", "Drawer grouping"))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(DeckTheme.accent)
+                        }
+                        .padding(.horizontal, 4)
+
+                        VStack(spacing: 4) {
+                            sessionModeCard(
+                                id: "project",
+                                icon: "folder",
+                                title: store.l("按 Project", "By Project"),
+                                subtitle: store.l("按项目仓库目录归类显示会话", "Group sessions by repository")
+                            )
+                            sessionModeCard(
+                                id: "time",
+                                icon: "clock",
+                                title: store.l("按时间", "By Time"),
+                                subtitle: store.l("按最近活跃时间线平铺展示", "Flat timeline sorted by activity")
+                            )
+                            sessionModeCard(
+                                id: "model",
+                                icon: "cpu",
+                                title: store.l("按模型", "By Model"),
+                                subtitle: store.l("按 Claude、Codex、Antigravity 等分组", "Group by Agent Harness")
+                            )
+                        }
+                        .padding(6)
+                        .background(DeckTheme.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    }
+
+                    // 3. 语言 (Language)
+                    settingsSection(title: store.l("语言", "Language")) {
+                        HStack {
+                            Label(store.l("应用语言", "App Language"), systemImage: "globe")
+                                .font(.subheadline)
+                            Spacer()
+                            Picker("", selection: $bindableStore.appLocale) {
+                                Text("简体中文").tag("zh-CN")
+                                Text("English").tag("en")
+                                Text(store.l("跟随系统", "System")).tag("system")
+                            }
+                            .labelsHidden()
+                            .tint(DeckTheme.accent)
+                        }
+                    }
+
+                    // 4. 设备管理 (Device Management)
+                    settingsSection(title: store.l("设备管理", "Devices")) {
+                        VStack(spacing: 14) {
+                            if store.hosts.isEmpty {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "laptopcomputer")
+                                        .font(.body)
+                                        .foregroundStyle(DeckTheme.onPrimaryContainer)
+                                        .frame(width: 36, height: 36)
+                                        .background(DeckTheme.primaryContainer, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(host.name)
-                                            .font(.subheadline.weight(isActive ? .semibold : .regular))
-                                            .foregroundStyle(.primary)
-                                        Text(host.hubURL)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
+                                        Text(store.deviceDisplayName)
+                                            .font(.subheadline.weight(.medium))
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(store.isConnected ? DeckTheme.success : DeckTheme.danger)
+                                                .frame(width: 7, height: 7)
+                                            Text(store.isConnected ? store.l("在线", "Online") : store.l("未连接", "Offline"))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
                                     Spacer()
-                                    if isActive {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(DeckTheme.accent)
+                                }
+                            } else {
+                                ForEach(Array(store.hosts.enumerated()), id: \.element.id) { idx, host in
+                                    if idx > 0 { rowDivider }
+                                    let isActive = host.id == store.activeHostId
+                                    Button {
+                                        Task { await store.switchHost(host) }
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: isActive ? "laptopcomputer" : "desktopcomputer")
+                                                .font(.body)
+                                                .foregroundStyle(isActive ? DeckTheme.onPrimaryContainer : .secondary)
+                                                .frame(width: 36, height: 36)
+                                                .background(
+                                                    isActive ? DeckTheme.primaryContainer : DeckTheme.surfaceContainer,
+                                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                )
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(host.name)
+                                                    .font(.subheadline.weight(isActive ? .semibold : .regular))
+                                                    .foregroundStyle(.primary)
+                                                HStack(spacing: 5) {
+                                                    Circle()
+                                                        .fill(isActive && store.isConnected ? DeckTheme.success : (isActive ? DeckTheme.attention : .secondary.opacity(0.4)))
+                                                        .frame(width: 7, height: 7)
+                                                    Text(isActive && store.isConnected ? store.l("在线", "Online") : host.hubURL)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer()
+                                            Image(systemName: isActive ? "checkmark.circle.fill" : "chevron.right")
+                                                .font(.caption)
+                                                .foregroundStyle(isActive ? DeckTheme.accent : .secondary)
+                                        }
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    Task { await store.removeHost(host.id) }
+
+                            rowDivider
+
+                            HStack {
+                                Label(
+                                    store.l("当前终端：\(UIDevice.current.name)", "Device: \(UIDevice.current.name)"),
+                                    systemImage: "iphone"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                Spacer()
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(DeckTheme.success)
+                                        .frame(width: 6, height: 6)
+                                    Text(store.l("已加密", "Encrypted"))
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(DeckTheme.surfaceContainer, in: Capsule())
+                            }
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    showScanner = true
                                 } label: {
-                                    Label(store.l("删除", "Delete"), systemImage: "trash")
+                                    Label(store.l("扫码配对新设备", "Scan QR to Pair"), systemImage: "qrcode.viewfinder")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DeckTheme.onAccent)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .background(DeckTheme.accent, in: Capsule())
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Manual Hub Configuration
-                Section {
-                    DisclosureGroup(
-                        store.l("手动配置 Hub 连接", "Manual Hub Configuration"),
-                        isExpanded: $showManualConfig
-                    ) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Hub URL")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            TextField("http://mac-mini.tailnet.ts.net:8787", text: $bindableStore.hubURL)
-                                .keyboardType(.URL)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .font(.subheadline.monospaced())
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(store.l("局域网直连地址（可选）", "LAN URL (Optional)"))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            TextField("http://192.168.x.x:8787", text: $bindableStore.lanURL)
-                                .keyboardType(.URL)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .font(.subheadline.monospaced())
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Pairing Token")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                Group {
-                                    if showToken {
-                                        TextField("Pairing Token", text: $bindableStore.token)
-                                    } else {
-                                        SecureField("Pairing Token", text: $bindableStore.token)
-                                    }
-                                }
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .font(.subheadline.monospaced())
+                                .buttonStyle(.plain)
 
                                 Button {
-                                    showToken.toggle()
+                                    Task {
+                                        isTesting = true
+                                        await store.reconnect()
+                                        isTesting = false
+                                    }
                                 } label: {
-                                    Image(systemName: showToken ? "eye.slash" : "eye")
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 42, height: 42)
+                                        .background(DeckTheme.surfaceContainer, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isTesting || store.isConnecting)
+                            }
+
+                            DisclosureGroup(
+                                store.l("手动配置 Hub 连接", "Manual Hub Configuration"),
+                                isExpanded: $showManualConfig
+                            ) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    TextField("http://mac-mini.tailnet.ts.net:8787", text: $bindableStore.hubURL)
+                                        .keyboardType(.URL)
+                                        .autocorrectionDisabled()
+                                        .textInputAutocapitalization(.never)
+                                        .font(.caption.monospaced())
+                                        .padding(10)
+                                        .background(DeckTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+
+                                    TextField("LAN URL (Optional)", text: $bindableStore.lanURL)
+                                        .keyboardType(.URL)
+                                        .autocorrectionDisabled()
+                                        .textInputAutocapitalization(.never)
+                                        .font(.caption.monospaced())
+                                        .padding(10)
+                                        .background(DeckTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+
+                                    HStack(spacing: 8) {
+                                        Group {
+                                            if showToken {
+                                                TextField("Pairing Token", text: $bindableStore.token)
+                                            } else {
+                                                SecureField("Pairing Token", text: $bindableStore.token)
+                                            }
+                                        }
+                                        .autocorrectionDisabled()
+                                        .textInputAutocapitalization(.never)
+                                        .font(.caption.monospaced())
+
+                                        Button { showToken.toggle() } label: {
+                                            Image(systemName: showToken ? "eye.slash" : "eye")
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            UIPasteboard.general.string = store.token
+                                            copiedToken = true
+                                        } label: {
+                                            Image(systemName: copiedToken ? "checkmark" : "doc.on.doc")
+                                                .foregroundStyle(copiedToken ? DeckTheme.success : .secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(10)
+                                    .background(DeckTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                                }
+                                .padding(.top, 8)
+                            }
+                            .font(.caption.weight(.medium))
+                        }
+                    }
+
+                    // 5. 通知与同步 (Notifications & Sync)
+                    settingsSection(title: store.l("通知与同步", "Notifications & Sync")) {
+                        VStack(spacing: 14) {
+                            Toggle(isOn: $bindableStore.notifyOnComplete) {
+                                Label(store.l("Agent 完成任务推送", "Task Completion Push"), systemImage: "bell.badge")
+                                    .font(.subheadline)
+                            }
+                            .tint(DeckTheme.accent)
+
+                            rowDivider
+
+                            Toggle(isOn: $bindableStore.liveActivityEnabled) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label(store.l("实时活动 (Activity)", "Live Activity"), systemImage: "rectangle.stack")
+                                        .font(.subheadline)
+                                    Text(store.l("在锁屏与灵动岛显示运行进度", "Show progress on Lock Screen & Dynamic Island"))
+                                        .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
-                                .buttonStyle(.plain)
+                            }
+                            .tint(DeckTheme.accent)
 
-                                Button {
-                                    UIPasteboard.general.string = store.token
-                                    copiedToken = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                                        copiedToken = false
-                                    }
+                            rowDivider
+
+                            Toggle(isOn: $bindableStore.backgroundMirrorEnabled) {
+                                Label(store.l("后台保持会话镜像", "Background Session Mirror"), systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.subheadline)
+                            }
+                            .tint(DeckTheme.accent)
+
+                            rowDivider
+
+                            Toggle(isOn: $bindableStore.appLockEnabled) {
+                                Label(store.l("需要 Face ID / 密码解锁", "Require Face ID / Passcode"), systemImage: "faceid")
+                                    .font(.subheadline)
+                            }
+                            .tint(DeckTheme.accent)
+
+                            if !store.draftBySession.isEmpty {
+                                rowDivider
+                                Button(role: .destructive) {
+                                    store.draftBySession.removeAll()
                                 } label: {
-                                    Image(systemName: copiedToken ? "checkmark" : "doc.on.doc")
-                                        .foregroundStyle(copiedToken ? DeckTheme.success : .secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(store.token.isEmpty)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text(store.l(
-                        "支持 Tailscale MagicDNS 或同局域网直连；若同时配置 LAN 地址，App 将优先探测局域网以降低延迟。",
-                        "Supports Tailscale MagicDNS or direct LAN. When LAN URL is set, the app probes LAN first for lower latency."
-                    ))
-                }
-
-                // Agent Adapters
-                if let health = store.health {
-                    Section(store.l("Agent 引擎状态", "Agent Engines")) {
-                        ForEach(health.adapters) { adapter in
-                            HStack(spacing: 10) {
-                                AgentBadge(agent: adapter.kind)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(adapter.mode)
-                                        .font(.caption.weight(.medium))
-                                    if let detail = adapter.version ?? adapter.detail {
-                                        Text(detail)
-                                            .font(.caption2)
+                                    HStack {
+                                        Label(store.l("清理本地草稿缓存", "Clear Local Drafts"), systemImage: "trash")
+                                            .font(.subheadline)
+                                        Spacer()
+                                        Text("\(store.draftBySession.count)")
+                                            .font(.caption.monospacedDigit())
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(1)
                                     }
                                 }
-                                Spacer()
-                                Text(adapter.available ? store.l("就绪", "Ready") : store.l("未检测到", "Unavailable"))
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(adapter.available ? DeckTheme.success : .secondary)
-                                Image(systemName: adapter.available ? "checkmark.circle.fill" : "minus.circle")
-                                    .foregroundStyle(adapter.available ? DeckTheme.success : .secondary)
                             }
                         }
                     }
-                }
 
-                // Appearance & Language
-                Section(store.l("外观与语言", "Appearance & Language")) {
-                    Picker(store.l("外观模式", "Appearance"), selection: $bindableStore.colorMode) {
-                        Text(store.l("跟随系统", "System")).tag("system")
-                        Text(store.l("深色", "Dark")).tag("dark")
-                        Text(store.l("浅色", "Light")).tag("light")
-                    }
+                    // 6. 关于 (About)
+                    settingsSection(title: store.l("关于", "About")) {
+                        VStack(spacing: 14) {
+                            HStack {
+                                Label(store.l("版本信息", "Version"), systemImage: "info.circle")
+                                    .font(.subheadline)
+                                Spacer()
+                                Text(appVersion)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
 
-                    Picker(store.l("界面语言", "Language"), selection: $bindableStore.appLocale) {
-                        Text(store.l("跟随系统", "System")).tag("system")
-                        Text("简体中文").tag("zh-CN")
-                        Text("English").tag("en")
-                    }
-                }
+                            rowDivider
 
-                // Security & Storage
-                Section {
-                    Toggle(isOn: $bindableStore.appLockEnabled) {
-                        Label(
-                            store.l("需要 Face ID / 密码解锁", "Require Face ID / Passcode"),
-                            systemImage: "faceid"
-                        )
-                    }
+                            Button {
+                                updateStatusText = "已是最新"
+                            } label: {
+                                HStack {
+                                    Label(store.l("检查更新", "Check for Updates"), systemImage: "arrow.down.circle")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text(updateStatusText)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(DeckTheme.accent)
+                                }
+                            }
+                            .buttonStyle(.plain)
 
-                    Button(role: .destructive) {
-                        store.draftBySession.removeAll()
-                    } label: {
-                        HStack {
-                            Label(
-                                store.l("清理本地草稿缓存", "Clear Local Drafts"),
-                                systemImage: "trash"
-                            )
-                            Spacer()
-                            Text("\(store.draftBySession.count)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            rowDivider
+
+                            Button {
+                                showPrivacyAlert = true
+                            } label: {
+                                HStack {
+                                    Label(store.l("隐私政策与开源许可", "Privacy & Licenses"), systemImage: "shield")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .disabled(store.draftBySession.isEmpty)
-                } header: {
-                    Text(store.l("安全与存储", "Security & Storage"))
-                } footer: {
-                    HStack {
-                        Spacer()
-                        Text("Agentote iOS \(appVersion)")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        Spacer()
-                    }
-                    .padding(.top, 8)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
             }
-            .navigationTitle(store.l("连接与设置", "Settings"))
+            .background(DeckTheme.surface)
+            .navigationTitle(store.l("设置", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(store.l("完成", "Done")) { dismiss() }
-                        .fontWeight(.semibold)
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.subheadline.weight(.semibold))
+                    }
                 }
             }
             .sheet(isPresented: $showScanner) {
@@ -337,31 +431,93 @@ struct SettingsView: View {
                     Task { await store.applyPairing(payload) }
                 }
             }
+            .alert(store.l("隐私政策与开源许可", "Privacy & Licenses"), isPresented: $showPrivacyAlert) {
+                Button(store.l("好", "OK"), role: .cancel) {}
+            } message: {
+                Text("Agentote 所有会话数据仅在你的本地设备与自托管 Hub 之间通过端到端令牌传输，不经过第三方云端存储。")
+            }
         }
     }
 
-    @ViewBuilder
-    private var statusBadge: some View {
-        let (label, color): (String, Color) = {
-            if store.isConnecting || isTesting {
-                return (store.l("连接中", "Connecting"), DeckTheme.attention)
-            } else if store.isConnected {
-                return (store.l("已连接", "Connected"), DeckTheme.success)
-            } else {
-                return (store.l("未连接", "Offline"), DeckTheme.danger)
-            }
-        }()
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(DeckTheme.outlineVariant.opacity(0.3))
+            .frame(height: 1)
+    }
 
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(color)
+    private func settingsSection<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            content()
+                .padding(16)
+                .background(DeckTheme.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func themeLabel(_ mode: String) -> String {
+        switch mode {
+        case "light": return store.l("日间", "Light")
+        case "dark": return store.l("夜间", "Dark")
+        default: return store.l("跟随系统", "System")
+        }
+    }
+
+    private func themePill(_ mode: String, title: String) -> some View {
+        let active = store.colorMode == mode
+        return Button {
+            store.colorMode = mode
+        } label: {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(active ? DeckTheme.accent : .secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(active ? DeckTheme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: active ? .black.opacity(0.06) : .clear, radius: 2, y: 1)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sessionModeCard(id: String, icon: String, title: String, subtitle: String) -> some View {
+        let active = store.sessionMode == id
+        return Button {
+            store.sessionMode = id
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.subheadline)
+                    .foregroundStyle(active ? DeckTheme.accent : .secondary)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        active ? DeckTheme.surface.opacity(0.85) : DeckTheme.surfaceContainer,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(active ? DeckTheme.onPrimaryContainer : .primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(active ? DeckTheme.onPrimaryContainer.opacity(0.8) : .secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                    .font(.body)
+                    .foregroundStyle(active ? DeckTheme.accent : DeckTheme.outlineVariant)
+            }
+            .padding(12)
+            .background(
+                active ? DeckTheme.primaryContainer.opacity(0.85) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

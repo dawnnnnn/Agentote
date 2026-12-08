@@ -3,16 +3,23 @@ import { marked } from "marked";
 import {
   ArrowDown,
   ArrowUp,
+  Bold,
   ChevronRight,
+  Code,
   Columns2,
   Copy,
   Eye,
+  FileText,
   GitBranch,
   Hand,
+  Italic,
+  List,
   PanelLeftOpen,
-  PanelRight,
+  Paperclip,
+  Share,
   Sparkles,
   Square,
+  ThumbsUp,
   Wrench,
 } from "lucide-react";
 import type { HubApi } from "../api";
@@ -20,6 +27,7 @@ import type {
   AgentKind,
   ApprovalDecision,
   ApprovalRequest,
+  ChatWidthMode,
   FileEntry,
   SessionSummary,
   TimelineEntry,
@@ -27,8 +35,43 @@ import type {
 import { AgentIcon, agentColor, agentLabel } from "./AgentIcon";
 import { InspectorPane, type InspectorTab } from "./InspectorPane";
 import { SplitResizer } from "./SplitResizer";
+import { renderMarkdownWithMermaid } from "../mermaid";
 
 marked.setOptions({ breaks: true, gfm: true });
+
+const FILE_EXT_RE =
+  /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|json|md|markdown|css|scss|less|html|htm|vue|svelte|rs|toml|py|go|java|kt|swift|c|cpp|h|hpp|rb|php|sh|zsh|bash|yml|yaml|sql|xml|env|lock|txt|log)$/i;
+
+function normalizeSessionFilePath(rawPath: string, sessionCwd: string): string | null {
+  let p = rawPath.trim().replace(/^['"`]|['"`]$/g, "");
+  if (!p) return null;
+  if (/^(?:https?|mailto|tel|javascript):/i.test(p) || p.startsWith("#")) return null;
+
+  if (p.startsWith("file://")) {
+    p = decodeURIComponent(p.slice(7));
+  }
+  if (p.startsWith("@")) {
+    p = p.slice(1);
+  }
+  p = p.replace(/#L\d+(?:-L?\d+)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+  if (!p || p.includes(" ") || p.includes("\n")) return null;
+
+  const cleanCwd = sessionCwd.replace(/\/+$/, "");
+  if (cleanCwd && p.startsWith(cleanCwd + "/")) {
+    p = p.slice(cleanCwd.length + 1);
+  } else if (p.startsWith("/")) {
+    // Absolute path outside sessionCwd cannot be opened inside relative workspace browser
+    return null;
+  }
+
+  p = p.replace(/^\.\//, "").replace(/^\/+/, "");
+  if (!p) return null;
+
+  if (FILE_EXT_RE.test(p) || p.includes("/")) {
+    return p;
+  }
+  return null;
+}
 
 interface SessionViewProps {
   api: HubApi;
@@ -45,11 +88,27 @@ interface SessionViewProps {
   onTakeOver: (targetAgent: AgentKind, contextPrompt: string) => Promise<void>;
   sidebarCollapsed?: boolean;
   onExpandSidebar?: () => void;
+  chatWidth?: ChatWidthMode;
 }
+
+type ToolEntry = Extract<TimelineEntry, { kind: "tool" }>;
 
 type RenderBlock =
   | { kind: "entry"; entry: TimelineEntry }
-  | { kind: "tool_group"; id: string; tools: Extract<TimelineEntry, { kind: "tool" }>[] };
+  | { kind: "activity_group"; id: string; thinkings: string[]; tools: ToolEntry[] };
+
+function formatToolSummaryLine(t: ToolEntry): string {
+  const clean = t.inputSummary.replace(/\s+/g, " ").trim();
+  if (!clean) return t.name;
+  // Extract Path/file_path/command if JSON-like
+  const pathMatch = clean.match(/"?(?:Path|TargetFile|file_path|path|CommandLine|command)"?\s*:\s*"([^"]+)"/i);
+  if (pathMatch) {
+    const val = pathMatch[1];
+    const short = val.includes("/") ? val.split("/").pop() || val : val;
+    return `${t.name} ${short}`;
+  }
+  return `${t.name} ${clean.slice(0, 56)}${clean.length > 56 ? "…" : ""}`;
+}
 
 export function SessionView({
   api,
@@ -66,10 +125,17 @@ export function SessionView({
   onTakeOver,
   sidebarCollapsed,
   onExpandSidebar,
+  chatWidth = "medium",
 }: SessionViewProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showTakeOverPicker, setShowTakeOverPicker] = useState(false);
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
+  const [fileRequest, setFileRequest] = useState<{ path: string; seq: number } | null>(null);
   const [takeOverAgent, setTakeOverAgent] = useState<AgentKind>("claude");
   const [takingOver, setTakingOver] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<FileEntry[]>([]);
@@ -79,14 +145,99 @@ export function SessionView({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("agentote.inspectorWidth"));
-    const maxW = Math.max(1000, Math.floor(window.innerWidth * 0.72));
-    return Number.isFinite(saved) && saved >= 300 && saved <= maxW ? saved : 460;
+    return Number.isFinite(saved) && saved >= 300 ? saved : 410;
   });
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const chatMaxWidth = chatWidth === "compact" ? 580 : chatWidth === "wide" ? 840 : 680;
+
+  const toggleWideInspector = () => {
+    setInspectorWidth((w) => {
+      const next = w >= 660 ? 410 : Math.min(760, Math.floor(window.innerWidth * 0.62));
+      localStorage.setItem("agentote.inspectorWidth", String(next));
+      return next;
+    });
+  };
+
+  const openFileInInspector = (rawPath: string): boolean => {
+    const rel = normalizeSessionFilePath(rawPath, session.cwd);
+    if (!rel) return false;
+    setShowInspector(true);
+    setInspectorTab("files");
+    setFileRequest((prev) => ({ path: rel, seq: (prev?.seq ?? 0) + 1 }));
+    return true;
+  };
+
+  const handleMarkdownClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    const copyBtn = target.closest(".md-code-copy") as HTMLButtonElement | null;
+    if (copyBtn) {
+      e.preventDefault();
+      const code = copyBtn.getAttribute("data-copy-code") || "";
+      void navigator.clipboard.writeText(code);
+      const prev = copyBtn.textContent;
+      copyBtn.textContent = "已复制";
+      setTimeout(() => {
+        copyBtn.textContent = prev || "复制";
+      }, 1400);
+      return;
+    }
+
+    const imgEl = target.closest("img") as HTMLImageElement | null;
+    if (imgEl && imgEl.src) {
+      e.preventDefault();
+      setLightboxImage(imgEl.src);
+      return;
+    }
+
+    const anchor = target.closest("a");
+    if (anchor) {
+      const href = anchor.getAttribute("href") || "";
+      if (/^https?:\/\//i.test(href)) {
+        e.preventDefault();
+        window.open(href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (openFileInInspector(href) || openFileInInspector(anchor.textContent || "")) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    const codeEl = target.closest("code");
+    if (codeEl && !codeEl.closest("pre")) {
+      if (openFileInInspector(codeEl.textContent || "")) {
+        e.preventDefault();
+      }
+    }
+  };
+
+  const insertFormat = (kind: "bold" | "italic" | "code" | "list") => {
+    const el = composerRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const selected = draft.slice(start, end);
+    const snippets: Record<typeof kind, string> = {
+      bold: selected ? `**${selected}**` : "**加粗内容**",
+      italic: selected ? `*${selected}*` : "*斜体内容*",
+      code: selected ? `\`${selected}\`` : "`code`",
+      list: selected ? `\n- ${selected}` : "\n- 列表项",
+    };
+    const inserted = snippets[kind];
+    const next = draft.slice(0, start) + inserted + draft.slice(end);
+    onChangeDraft(next);
+    requestAnimationFrame(() => {
+      el?.focus();
+      const pos = start + inserted.length;
+      el?.setSelectionRange(pos, pos);
+    });
+  };
+
   const resizeInspector = (dx: number) => {
     setInspectorWidth((w) => {
-      const maxW = Math.max(1000, Math.floor(window.innerWidth * 0.72));
+      const maxW = Math.max(600, window.innerWidth - 260);
       const next = Math.max(300, Math.min(maxW, w - dx));
       localStorage.setItem("agentote.inspectorWidth", String(next));
       return next;
@@ -184,27 +335,40 @@ export function SessionView({
     });
   };
 
-  // Group consecutive tool calls into compact summary blocks (matching reference screenshot)
+  // Group consecutive thinking & tool calls into nested 思考过程 -> 工具调用 -> 单条工具展开
   const blocks = useMemo<RenderBlock[]>(() => {
     const out: RenderBlock[] = [];
-    let toolBuf: Extract<TimelineEntry, { kind: "tool" }>[] = [];
+    let thinkBuf: string[] = [];
+    let toolBuf: ToolEntry[] = [];
+    let firstId = "";
 
-    const flushTools = () => {
-      if (toolBuf.length > 0) {
-        out.push({ kind: "tool_group", id: `tg_${toolBuf[0].id}`, tools: toolBuf });
+    const flushActivity = () => {
+      if (thinkBuf.length > 0 || toolBuf.length > 0) {
+        out.push({
+          kind: "activity_group",
+          id: `act_${firstId}`,
+          thinkings: thinkBuf,
+          tools: toolBuf,
+        });
+        thinkBuf = [];
         toolBuf = [];
+        firstId = "";
       }
     };
 
     for (const entry of entries) {
-      if (entry.kind === "tool") {
+      if (entry.kind === "thinking") {
+        if (!firstId) firstId = entry.id;
+        thinkBuf.push(entry.text);
+      } else if (entry.kind === "tool") {
+        if (!firstId) firstId = entry.id;
         toolBuf.push(entry);
       } else {
-        flushTools();
+        flushActivity();
         out.push({ kind: "entry", entry });
       }
     }
-    flushTools();
+    flushActivity();
     return out;
   }, [entries]);
 
@@ -302,33 +466,36 @@ export function SessionView({
           <div style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
             <div
               style={{
-                maxWidth: 720,
+                maxWidth: chatMaxWidth,
                 width: "100%",
                 margin: "0 auto",
                 display: "flex",
                 flexDirection: "column",
-                gap: 20,
+                gap: 24,
               }}
             >
               {blocks.map((block) => {
-                if (block.kind === "tool_group") {
-                  const open = Boolean(expanded[block.id]);
+                if (block.kind === "activity_group") {
+                  const outerOpen = Boolean(expanded[block.id]);
+                  const toolsGroupId = `${block.id}_tools`;
+                  const toolsOpen = Boolean(expanded[toolsGroupId]);
                   const hasRunning = block.tools.some((t) => t.status === "running");
                   const hasError = block.tools.some((t) => t.status === "error");
-                  const summaryText =
-                    block.tools.length === 1
-                      ? `${block.tools[0].name}: ${block.tools[0].inputSummary.replace(/\n/g, " ").slice(0, 64)}`
-                      : `执行了 ${block.tools.length} 次工具调用`;
+                  const outerLabel = hasRunning
+                    ? `思考中 · ${block.tools.length} 个工具`
+                    : block.tools.length > 0
+                      ? `思考过程 · ${block.tools.length} 个工具调用`
+                      : "思考过程";
 
                   return (
                     <div key={block.id} style={{ padding: "2px 0" }}>
                       <button
+                        type="button"
                         onClick={() => setExpanded((p) => ({ ...p, [block.id]: !p[block.id] }))}
                         style={{
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 6,
-                          maxWidth: "100%",
                           background: "none",
                           border: "none",
                           color: hasError
@@ -338,55 +505,154 @@ export function SessionView({
                               : "var(--text-muted)",
                           cursor: "pointer",
                           padding: 0,
-                          fontSize: 12,
+                          fontSize: 13,
                           fontWeight: 500,
-                          lineHeight: "16px",
-                          letterSpacing: "0.2px",
+                          lineHeight: "18px",
                         }}
                       >
-                        <Wrench size={13} style={{ flexShrink: 0 }} />
-                        <span className="truncate" style={{ textAlign: "left" }}>
-                          {summaryText}
-                        </span>
+                        <span>{outerLabel}</span>
                         <ChevronRight
-                          size={12}
+                          size={13}
                           style={{
                             flexShrink: 0,
-                            transform: open ? "rotate(90deg)" : "none",
-                            transition: "0.15s",
+                            transform: outerOpen ? "rotate(90deg)" : "none",
+                            transition: "transform 0.15s ease",
                           }}
                         />
                       </button>
 
-                      {open && (
-                        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-                          {block.tools.map((t) => (
+                      {outerOpen && (
+                        <div
+                          style={{
+                            marginTop: 8,
+                            paddingLeft: 14,
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                          }}
+                        >
+                          {block.thinkings.map((txt, idx) => (
                             <div
-                              key={t.id}
+                              key={idx}
                               style={{
-                                background: "var(--bg-code)",
-                                border: "1px solid var(--border-subtle)",
-                                borderRadius: 10,
-                                padding: "8px 10px",
-                                fontFamily: "var(--font-mono)",
-                                fontSize: 11.5,
+                                whiteSpace: "pre-wrap",
+                                fontSize: 12.5,
+                                lineHeight: 1.55,
+                                color: "var(--text-secondary)",
                               }}
                             >
-                              <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>
-                                {t.name} ({t.status})
-                              </div>
-                              {t.inputSummary && (
-                                <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", color: "var(--text-secondary)" }}>
-                                  {t.inputSummary}
-                                </pre>
-                              )}
-                              {t.output && (
-                                <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--text-primary)" }}>
-                                  {t.output}
-                                </pre>
-                              )}
+                              {txt}
                             </div>
                           ))}
+
+                          {block.tools.length > 0 && (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                              <button
+                                type="button"
+                                onClick={() => setExpanded((p) => ({ ...p, [toolsGroupId]: !p[toolsGroupId] }))}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  background: "none",
+                                  border: "none",
+                                  color: "var(--text-secondary)",
+                                  cursor: "pointer",
+                                  padding: 0,
+                                  fontSize: 12.5,
+                                  fontWeight: 500,
+                                  alignSelf: "flex-start",
+                                }}
+                              >
+                                <span>调用了 {block.tools.length} 个工具</span>
+                                <ChevronRight
+                                  size={12}
+                                  style={{
+                                    flexShrink: 0,
+                                    transform: toolsOpen ? "rotate(90deg)" : "none",
+                                    transition: "transform 0.15s ease",
+                                  }}
+                                />
+                              </button>
+
+                              {toolsOpen && (
+                                <div
+                                  style={{
+                                    paddingLeft: 14,
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: 6,
+                                  }}
+                                >
+                                  {block.tools.map((t) => {
+                                    const toolOpen = Boolean(expanded[t.id]);
+                                    return (
+                                      <div key={t.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => setExpanded((p) => ({ ...p, [t.id]: !p[t.id] }))}
+                                          style={{
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: 6,
+                                            background: "none",
+                                            border: "none",
+                                            color:
+                                              t.status === "error"
+                                                ? "var(--danger)"
+                                                : t.status === "running"
+                                                  ? "var(--accent)"
+                                                  : "var(--text-secondary)",
+                                            cursor: "pointer",
+                                            padding: "1px 0",
+                                            fontSize: 12.5,
+                                            textAlign: "left",
+                                            maxWidth: "100%",
+                                          }}
+                                        >
+                                          <Wrench size={12} style={{ flexShrink: 0, opacity: 0.7 }} />
+                                          <span className="truncate">{formatToolSummaryLine(t)}</span>
+                                          <ChevronRight
+                                            size={11}
+                                            style={{
+                                              flexShrink: 0,
+                                              opacity: 0.65,
+                                              transform: toolOpen ? "rotate(90deg)" : "none",
+                                              transition: "transform 0.15s ease",
+                                            }}
+                                          />
+                                        </button>
+
+                                        {toolOpen && (
+                                          <div
+                                            style={{
+                                              marginLeft: 18,
+                                              background: "var(--bg-code)",
+                                              borderRadius: 12,
+                                              padding: "8px 10px",
+                                              fontFamily: "var(--font-mono)",
+                                              fontSize: 11.5,
+                                            }}
+                                          >
+                                            {t.inputSummary && (
+                                              <pre style={{ margin: 0, whiteSpace: "pre-wrap", color: "var(--text-secondary)" }}>
+                                                {t.inputSummary}
+                                              </pre>
+                                            )}
+                                            {t.output && (
+                                              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--text-primary)" }}>
+                                                {t.output}
+                                              </pre>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -395,33 +661,142 @@ export function SessionView({
 
                 const entry = block.entry;
                 if (entry.kind === "user") {
+                  const images: Array<{ alt: string; src: string }> = [];
+                  const files: Array<{ label: string; raw: string }> = [];
+                  const seenFiles = new Set<string>();
+
+                  // Extract markdown images ![alt](src)
+                  const textWithoutImgs = entry.text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt: string, src: string) => {
+                    images.push({ alt: alt || "image", src: src.trim() });
+                    return "";
+                  }).trim();
+
+                  // Extract @file or file:// or standalone file paths for pill chips
+                  const fileMatches = textWithoutImgs.match(/(?:@|file:\/\/)?[^\s`'"]+\.[a-zA-Z0-9]{1,8}(?:#L\d+(?:-L?\d+)?)?/g) || [];
+                  for (const tok of fileMatches) {
+                    const rel = normalizeSessionFilePath(tok, session.cwd);
+                    if (rel && !seenFiles.has(rel)) {
+                      seenFiles.add(rel);
+                      files.push({ label: rel.split("/").pop() || rel, raw: tok });
+                    }
+                  }
+
+                  // Render inline bold/italic/code + clickable file tokens
+                  const renderUserInline = (txt: string) => {
+                    const tokens = txt.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|(?:@|file:\/\/)?[^\s`'"]+\.[a-zA-Z0-9]{1,8}(?:#L\d+(?:-L?\d+)?)?)/g);
+                    return tokens.map((tok, idx) => {
+                      if (!tok) return null;
+                      if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+                        return <strong key={idx} style={{ fontWeight: 600 }}>{tok.slice(2, -2)}</strong>;
+                      }
+                      if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
+                        return <em key={idx}>{tok.slice(1, -1)}</em>;
+                      }
+                      if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+                        const inner = tok.slice(1, -1);
+                        const rel = normalizeSessionFilePath(inner, session.cwd);
+                        return (
+                          <code
+                            key={idx}
+                            onClick={rel ? () => openFileInInspector(inner) : undefined}
+                            style={{
+                              fontFamily: "var(--font-mono)",
+                              fontSize: "12px",
+                              padding: "1px 6px",
+                              borderRadius: 6,
+                              background: "color-mix(in srgb, var(--bg-main) 55%, transparent)",
+                              cursor: rel ? "pointer" : undefined,
+                            }}
+                          >
+                            {inner}
+                          </code>
+                        );
+                      }
+                      const rel = normalizeSessionFilePath(tok, session.cwd);
+                      if (rel) {
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => openFileInInspector(tok)}
+                            title={`在右侧文件浏览器打开 ${rel}`}
+                            style={{
+                              display: "inline",
+                              border: "none",
+                              background: "color-mix(in srgb, var(--bg-main) 55%, transparent)",
+                              color: "inherit",
+                              fontFamily: "var(--font-mono)",
+                              fontSize: "12px",
+                              padding: "1px 6px",
+                              borderRadius: 6,
+                              cursor: "pointer",
+                              textDecoration: "underline",
+                              textUnderlineOffset: 3,
+                            }}
+                          >
+                            {tok}
+                          </button>
+                        );
+                      }
+                      return <span key={idx}>{tok}</span>;
+                    });
+                  };
+
                   return (
                     <div key={entry.id} style={{ display: "flex", justifyContent: "flex-end", minWidth: 0 }}>
                       <div
                         style={{
-                          background: "var(--primary-container)",
-                          border: "1px solid color-mix(in srgb, var(--accent) 22%, transparent)",
+                          background: "color-mix(in srgb, var(--primary-container) 85%, transparent)",
+                          backdropFilter: "blur(12px)",
+                          border: "none",
                           color: "var(--on-primary-container)",
-                          padding: "11px 16px",
-                          borderRadius: "18px 18px 6px 18px",
-                          maxWidth: "78%",
+                          padding: "12px 16px",
+                          borderRadius: "28px 28px 8px 28px",
+                          maxWidth: "80%",
                           minWidth: 0,
                           fontSize: "var(--font-size-base)",
-                          lineHeight: 1.55,
+                          lineHeight: "22px",
                           whiteSpace: "pre-wrap",
                           overflowWrap: "anywhere",
                           wordBreak: "break-word",
                           boxShadow: "0 2px 10px rgba(0, 0, 0, 0.08)",
                         }}
                       >
-                        {entry.text}
+                        {textWithoutImgs && <div>{renderUserInline(textWithoutImgs)}</div>}
+                        {images.map((img, i) => (
+                          <img
+                            key={i}
+                            src={img.src}
+                            alt={img.alt}
+                            className="user-image-thumb"
+                            onClick={() => setLightboxImage(img.src)}
+                          />
+                        ))}
+                        {files.length > 0 && (
+                          <div className="user-bubble-attachments">
+                            {files.map((f, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                className="user-file-chip"
+                                onClick={() => openFileInInspector(f.raw)}
+                                title={`打开 ${f.raw}`}
+                              >
+                                <FileText size={13} />
+                                <span>{f.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
                 }
 
                 if (entry.kind === "assistant") {
-                  const html = marked.parse(entry.text) as string;
+                  const html = renderMarkdownWithMermaid(entry.text);
+                  const isLiked = Boolean(likedIds[entry.id]);
+                  const isCopied = copiedId === entry.id;
                   return (
                     <div key={entry.id} style={{ padding: "2px 0" }}>
                       <div
@@ -429,29 +804,58 @@ export function SessionView({
                           display: "flex",
                           alignItems: "center",
                           gap: 6,
-                          marginBottom: 8,
+                          marginBottom: 10,
                           fontSize: 12,
                           fontWeight: 500,
                           color: "var(--text-secondary)",
                         }}
                       >
-                        <Sparkles size={14} color="var(--accent)" />
+                        <Sparkles size={15} color="var(--accent)" />
                         <span>{agentLabel(session.agent)}</span>
                       </div>
                       <div
                         className="markdown-prose"
+                        onClick={handleMarkdownClick}
                         dangerouslySetInnerHTML={{ __html: html }}
                       />
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, color: "var(--text-secondary)" }}>
                         {entry.isStreaming && (
                           <span style={{ fontSize: 11.5, color: "var(--agy)" }}>生成中…</span>
                         )}
                         <button
                           className="icon-btn"
-                          title="复制回复"
-                          onClick={() => void navigator.clipboard.writeText(entry.text)}
+                          title={isCopied ? "已复制" : "复制"}
+                          onClick={() => {
+                            void navigator.clipboard.writeText(entry.text);
+                            setCopiedId(entry.id);
+                            setTimeout(() => setCopiedId((cur) => (cur === entry.id ? null : cur)), 1500);
+                          }}
+                          style={{ color: isCopied ? "var(--accent)" : undefined }}
                         >
-                          <Copy size={13} />
+                          <Copy size={15} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          title="点赞"
+                          onClick={() => setLikedIds((p) => ({ ...p, [entry.id]: !p[entry.id] }))}
+                          style={{ color: isLiked ? "var(--accent)" : undefined }}
+                        >
+                          <ThumbsUp size={15} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          title="导出 Markdown"
+                          onClick={() => {
+                            const blob = new Blob([entry.text], { type: "text/markdown;charset=utf-8" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${session.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "response"}.md`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                        >
+                          <Share size={15} />
                         </button>
                       </div>
                     </div>
@@ -608,7 +1012,7 @@ export function SessionView({
 
           {/* Floating Bottom Composer */}
           <div style={{ padding: "8px 24px 16px" }}>
-            <div style={{ maxWidth: 740, margin: "0 auto", position: "relative" }}>
+            <div style={{ maxWidth: chatMaxWidth, margin: "0 auto", position: "relative" }}>
               <button
                 className="btn"
                 style={{
@@ -814,27 +1218,123 @@ export function SessionView({
                     }}
                   />
                   <div className="composer-toolbar" style={{ marginTop: 6 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12, color: "var(--text-secondary)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-secondary)" }}>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                         <span className="status-dot" style={{ background: "var(--success)" }} />
                         <span>权限已同步</span>
                       </span>
                       <span style={{ color: "var(--text-muted)" }}>{session.model || "Default"}</span>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: 4 }}>
+                        <button type="button" className="icon-btn" title="加粗" onClick={() => insertFormat("bold")}>
+                          <Bold size={13} />
+                        </button>
+                        <button type="button" className="icon-btn" title="斜体" onClick={() => insertFormat("italic")}>
+                          <Italic size={13} />
+                        </button>
+                        <button type="button" className="icon-btn" title="行内代码" onClick={() => insertFormat("code")}>
+                          <Code size={13} />
+                        </button>
+                        <button type="button" className="icon-btn" title="无序列表" onClick={() => insertFormat("list")}>
+                          <List size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="附加文件或图片"
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <Paperclip size={13} />
+                        </button>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/*,*/*"
+                          style={{ display: "none" }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            if (f.type.startsWith("image/")) {
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === "string") {
+                                  const snippet = `![${f.name}](${reader.result})`;
+                                  onChangeDraft(draft ? `${draft}\n${snippet}` : snippet);
+                                }
+                              };
+                              reader.readAsDataURL(f);
+                            } else {
+                              const snippet = `@${f.name}`;
+                              onChangeDraft(draft ? `${draft} ${snippet}` : snippet);
+                            }
+                            e.target.value = "";
+                          }}
+                        />
+                      </div>
                     </div>
-                    {session.status === "running" ? (
-                      <button className="btn btn-danger" onClick={() => void onCancel()}>
-                        <Square size={12} /> 中断
-                      </button>
-                    ) : (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
+                      {showTakeOverPicker && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            right: 44,
+                            bottom: "calc(100% + 8px)",
+                            background: "var(--bg-elevated)",
+                            borderRadius: 18,
+                            padding: 8,
+                            boxShadow: "0 12px 30px rgba(0,0,0,0.28)",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            zIndex: 25,
+                          }}
+                        >
+                          <select
+                            className="inline-select"
+                            value={takeOverAgent}
+                            onChange={(e) => setTakeOverAgent(e.target.value as AgentKind)}
+                            title="选择接管 Agent"
+                          >
+                            <option value="claude">Claude Code</option>
+                            <option value="codex">Codex</option>
+                            <option value="antigravity">Antigravity</option>
+                            <option value="deepseek">DeepSeek Harness</option>
+                          </select>
+                          <button
+                            className="stitch-pill-btn"
+                            disabled={takingOver}
+                            onClick={() => {
+                              setShowTakeOverPicker(false);
+                              void handleTakeOver();
+                            }}
+                          >
+                            {takingOver ? "接管中…" : "确认接管"}
+                          </button>
+                        </div>
+                      )}
                       <button
-                        className="submit-circle"
-                        disabled={!draft.trim()}
-                        onClick={() => void send()}
-                        title="发送消息"
+                        type="button"
+                        className="stitch-pill-btn"
+                        onClick={() => setShowTakeOverPicker((v) => !v)}
+                        title="切换 Agent 接管当前会话"
                       >
-                        <ArrowUp size={16} />
+                        <span className="status-dot" style={{ background: "var(--accent)" }} />
+                        <span>接管</span>
                       </button>
-                    )}
+                      {session.status === "running" ? (
+                        <button className="btn btn-danger" onClick={() => void onCancel()}>
+                          <Square size={12} /> 中断
+                        </button>
+                      ) : (
+                        <button
+                          className="submit-circle"
+                          disabled={!draft.trim()}
+                          onClick={() => void send()}
+                          title="发送消息"
+                        >
+                          <ArrowUp size={16} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -851,12 +1351,30 @@ export function SessionView({
               api={api}
               session={session}
               activeTab={inspectorTab}
+              fileRequest={fileRequest}
               onChangeTab={setInspectorTab}
+              onToggleWide={toggleWideInspector}
               onClose={() => setShowInspector(false)}
             />
           </>
         )}
       </div>
+
+      {lightboxImage && (
+        <div className="modal-backdrop" onClick={() => setLightboxImage(null)}>
+          <img
+            src={lightboxImage}
+            alt="图片预览"
+            style={{
+              maxWidth: "88vw",
+              maxHeight: "86vh",
+              borderRadius: 22,
+              boxShadow: "0 24px 60px rgba(0, 0, 0, 0.5)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 }
