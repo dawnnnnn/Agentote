@@ -1,9 +1,22 @@
 import SwiftUI
 
+private enum SharedDateFormatters {
+    static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static let isoStandard: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+}
+
 private func relativeTimeLabel(_ iso: String) -> String {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let date = formatter.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+    let date = SharedDateFormatters.isoFractional.date(from: iso)
+        ?? SharedDateFormatters.isoStandard.date(from: iso)
     guard let date else { return "" }
     let sec = max(0, Int(Date().timeIntervalSince(date)))
     if sec < 60 { return "\(sec)s" }

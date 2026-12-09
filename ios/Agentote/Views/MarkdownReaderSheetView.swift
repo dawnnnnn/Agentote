@@ -101,6 +101,7 @@ struct MarkdownReaderSheetView: View {
             // Floating Liquid Glass Bottom Action Dock
             floatingBottomDock
         }
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             if let initialURL {
                 webURL = initialURL

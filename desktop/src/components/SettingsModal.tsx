@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { HubApi } from "../api";
+import { FlatSelect } from "./FlatSelect";
 import { getHubLocalInfo, getLaunchAgentStatus, setLaunchAgentEnabled, setNotchVisible } from "../api";
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, detectFonts, loadAllSystemFonts } from "../fonts";
 import { resolveLocale, tr, type AppLocale } from "../i18n";
@@ -369,15 +370,15 @@ export function SettingsModal({
                       <div className="settings-row-hint">用于侧边栏、设备列表与设置面板的界面文字</div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
-                      <select
-                        className="settings-select"
+                      <FlatSelect
+                        variant="settings"
+                        ariaLabel="界面字体"
                         value={
                           appearance.fontFamily
                             ? appearance.fontFamily
                             : `preset:${appearance.fontStyle}`
                         }
-                        onChange={(e) => {
-                          const v = e.target.value;
+                        onChange={(v) => {
                           if (v.startsWith("preset:")) {
                             onChangeAppearance({
                               ...appearance,
@@ -388,21 +389,21 @@ export function SettingsModal({
                             onChangeAppearance({ ...appearance, fontFamily: v });
                           }
                         }}
-                      >
-                        <option value="preset:system">Poppins · 系统默认</option>
-                        <option value="preset:serif">衬线体 (Serif)</option>
-                        <option value="preset:mono">等宽 (Monospace)</option>
-                        {appearance.fontFamily && !fonts.sans.some((f) => f.family === appearance.fontFamily) && (
-                          <option value={appearance.fontFamily}>自定义：{appearance.fontFamily}</option>
-                        )}
-                        <optgroup label="本机字体">
-                          {fonts.sans.map((f) => (
-                            <option key={f.family} value={f.family}>
-                              {f.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      </select>
+                        options={[
+                          { value: "preset:system", label: "Poppins · 系统默认" },
+                          { value: "preset:serif", label: "衬线体 (Serif)" },
+                          { value: "preset:mono", label: "等宽 (Monospace)" },
+                          ...(appearance.fontFamily &&
+                          !fonts.sans.some((f) => f.family === appearance.fontFamily)
+                            ? [{ value: appearance.fontFamily, label: `自定义：${appearance.fontFamily}` }]
+                            : []),
+                          ...fonts.sans.map((f) => ({
+                            value: f.family,
+                            label: f.label,
+                            group: "本机字体",
+                          })),
+                        ]}
+                      />
                       <input
                         className="settings-input"
                         placeholder="自定义字体名，如 LXGW WenKai"
@@ -423,15 +424,15 @@ export function SettingsModal({
                       <div className="settings-row-label">回复字体</div>
                       <div className="settings-row-hint">用于 Agent 回复正文与 Markdown 文档阅读</div>
                     </div>
-                    <select
-                      className="settings-select"
+                    <FlatSelect
+                      variant="settings"
+                      ariaLabel="回复字体"
                       value={
                         appearance.replyFontFamily
                           ? appearance.replyFontFamily
                           : `preset:${appearance.replyFontStyle || "system"}`
                       }
-                      onChange={(e) => {
-                        const v = e.target.value;
+                      onChange={(v) => {
                         if (v.startsWith("preset:")) {
                           onChangeAppearance({
                             ...appearance,
@@ -442,18 +443,17 @@ export function SettingsModal({
                           onChangeAppearance({ ...appearance, replyFontFamily: v });
                         }
                       }}
-                    >
-                      <option value="preset:system">Commissioner</option>
-                      <option value="preset:serif">衬线体 (Serif)</option>
-                      <option value="preset:mono">等宽 (Monospace)</option>
-                      <optgroup label="本机字体">
-                        {fonts.sans.map((f) => (
-                          <option key={f.family} value={f.family}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    </select>
+                      options={[
+                        { value: "preset:system", label: "Commissioner" },
+                        { value: "preset:serif", label: "衬线体 (Serif)" },
+                        { value: "preset:mono", label: "等宽 (Monospace)" },
+                        ...fonts.sans.map((f) => ({
+                          value: f.family,
+                          label: f.label,
+                          group: "本机字体",
+                        })),
+                      ]}
+                    />
                   </div>
 
                   <div className="settings-row">
@@ -542,18 +542,22 @@ export function SettingsModal({
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                     {/* Light Code Theme Preview */}
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      <select
-                        className="settings-select"
-                        style={{ maxWidth: "100%", width: "100%", borderRadius: 14 }}
+                      <FlatSelect
+                        variant="settings"
+                        align="left"
+                        ariaLabel="日间代码高亮主题"
+                        style={{ width: "100%", minWidth: 0 }}
+                        menuStyle={{ width: "100%", minWidth: 0 }}
                         value={lightTheme}
-                        onChange={(e) => {
-                          const t = e.target.value as EditorTheme;
+                        onChange={(v) => {
+                          const t = v as EditorTheme;
                           onChangeAppearance({ ...appearance, lightEditorTheme: t, editorTheme: t });
                         }}
-                      >
-                        <option value="one-light">One Light</option>
-                        <option value="github-light">GitHub Light</option>
-                      </select>
+                        options={[
+                          { value: "one-light", label: "One Light" },
+                          { value: "github-light", label: "GitHub Light" },
+                        ]}
+                      />
                       <div
                         style={{
                           borderRadius: 18,
@@ -587,20 +591,24 @@ export function SettingsModal({
 
                     {/* Dark Code Theme Preview */}
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      <select
-                        className="settings-select"
-                        style={{ maxWidth: "100%", width: "100%", borderRadius: 14 }}
+                      <FlatSelect
+                        variant="settings"
+                        align="left"
+                        ariaLabel="夜间代码高亮主题"
+                        style={{ width: "100%", minWidth: 0 }}
+                        menuStyle={{ width: "100%", minWidth: 0 }}
                         value={darkTheme}
-                        onChange={(e) => {
-                          const t = e.target.value as EditorTheme;
+                        onChange={(v) => {
+                          const t = v as EditorTheme;
                           onChangeAppearance({ ...appearance, darkEditorTheme: t, editorTheme: t });
                         }}
-                      >
-                        <option value="nord">Nord</option>
-                        <option value="midnight">Midnight</option>
-                        <option value="monokai">Monokai</option>
-                        <option value="onedark">One Dark</option>
-                      </select>
+                        options={[
+                          { value: "nord", label: "Nord" },
+                          { value: "midnight", label: "Midnight" },
+                          { value: "monokai", label: "Monokai" },
+                          { value: "onedark", label: "One Dark" },
+                        ]}
+                      />
                       <div
                         style={{
                           borderRadius: 18,
@@ -639,37 +647,41 @@ export function SettingsModal({
                         <div className="settings-row-label">代码字体</div>
                         <div className="settings-row-hint">为代码和终端使用您自己的等宽字体。</div>
                       </div>
-                      <select
-                        className="settings-select"
+                      <FlatSelect
+                        variant="settings"
+                        ariaLabel="代码字体"
                         value={appearance.monoFamily || ""}
-                        onChange={(e) => onChangeAppearance({ ...appearance, monoFamily: e.target.value })}
-                      >
-                        <option value="">Source Code Pro (默认)</option>
-                        {fonts.mono.map((f) => (
-                          <option key={f.family} value={f.family}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(v) => onChangeAppearance({ ...appearance, monoFamily: v })}
+                        options={[
+                          { value: "", label: "Source Code Pro (默认)" },
+                          ...fonts.mono.map((f) => ({
+                            value: f.family,
+                            label: f.label,
+                          })),
+                        ]}
+                      />
                     </div>
                     <div className="settings-row">
                       <div>
                         <div className="settings-row-label">代码字体大小</div>
                         <div className="settings-row-hint">适用于已打开的文件、差异、代码块、命令输出和终端。</div>
                       </div>
-                      <select
-                        className="settings-select"
+                      <FlatSelect
+                        variant="settings"
+                        ariaLabel="代码字体大小"
                         style={{ minWidth: 140 }}
-                        value={appearance.codeFontSize ?? 13}
-                        onChange={(e) =>
-                          onChangeAppearance({ ...appearance, codeFontSize: Number(e.target.value) })
+                        menuStyle={{ minWidth: 160 }}
+                        value={String(appearance.codeFontSize ?? 13)}
+                        onChange={(v) =>
+                          onChangeAppearance({ ...appearance, codeFontSize: Number(v) })
                         }
-                      >
-                        <option value={12}>12 px</option>
-                        <option value={13}>默认 · 13 px</option>
-                        <option value={14}>14 px</option>
-                        <option value={15}>15 px</option>
-                      </select>
+                        options={[
+                          { value: "12", label: "12 px" },
+                          { value: "13", label: "默认 · 13 px" },
+                          { value: "14", label: "14 px" },
+                          { value: "15", label: "15 px" },
+                        ]}
+                      />
                     </div>
                     <div className="settings-row">
                       <div>

@@ -10,7 +10,6 @@ import {
   Settings,
   Smartphone,
   SquarePen,
-  X,
 } from "lucide-react";
 import type { ConnectedMobileClient, HostProfile, SessionSummary, WorkspaceOption } from "../types";
 import { tr, type ResolvedLocale } from "../i18n";
@@ -52,6 +51,7 @@ interface SidebarProps {
   onNewSession: (cwd?: string) => void;
   onOpenPairPhone: () => void;
   onOpenAddHost: () => void;
+  onOpenSearch?: () => void;
   onOpenSettings: () => void;
   onRefresh: () => void;
   onCollapse?: () => void;
@@ -75,32 +75,21 @@ export function Sidebar({
   onNewSession,
   onOpenPairPhone,
   onOpenAddHost,
+  onOpenSearch,
   onOpenSettings,
   onRefresh,
   onCollapse,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
-  const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grouped" | "recent">(() => {
     const saved = localStorage.getItem("agentote.sidebarViewMode");
     return saved === "recent" ? "recent" : "grouped";
   });
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-
   const recentSessions = useMemo(() => {
-    const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    if (!normalizedQuery) return sorted;
-    return sorted.filter((s) => {
-      const proj = s.cwd.split(/[/\\]/).filter(Boolean).pop() || "";
-      return (
-        s.title.toLowerCase().includes(normalizedQuery) ||
-        proj.toLowerCase().includes(normalizedQuery) ||
-        s.agent.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [sessions, normalizedQuery]);
+    return [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [sessions]);
 
   const groups = useMemo<ProjectGroup[]>(() => {
     const map = new Map<string, SessionSummary[]>();
@@ -212,7 +201,7 @@ export function Sidebar({
 
         <div className="section-header">
           <span>{tr(locale, "项目与会话", "Projects & Sessions")}</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
             <button
               className="icon-btn"
               title={
@@ -227,52 +216,31 @@ export function Sidebar({
               }}
               style={{ color: viewMode === "recent" ? "var(--accent)" : undefined }}
             >
-              {viewMode === "grouped" ? <Folder size={13} /> : <Clock size={13} />}
+              {viewMode === "grouped" ? <Folder size={14} /> : <Clock size={14} />}
             </button>
-            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)", fontVariantNumeric: "tabular-nums" }}>
-              {sessions.length}
-            </span>
+            {onOpenSearch && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="搜索会话"
+                title="搜索会话 (⌘K)"
+                onClick={onOpenSearch}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: 8,
+                }}
+              >
+                <Search size={15} />
+              </button>
+            )}
           </div>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "5px 10px",
-            margin: "2px 4px 8px",
-            borderRadius: 10,
-            background: "var(--bg-card)",
-            border: "1px solid var(--border-subtle)",
-          }}
-        >
-          <Search size={13} color="var(--text-muted)" style={{ flexShrink: 0 }} />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索会话或项目…"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              border: "none",
-              outline: "none",
-              background: "transparent",
-              color: "var(--text-primary)",
-              fontSize: 12,
-            }}
-          />
-          {searchQuery && (
-            <button className="icon-btn" onClick={() => setSearchQuery("")} title="清空">
-              <X size={12} />
-            </button>
-          )}
         </div>
 
         {viewMode === "recent" ? (
           recentSessions.length === 0 ? (
             <div style={{ padding: "6px 10px", fontSize: 12, color: "var(--text-muted)" }}>
-              {normalizedQuery ? "无匹配会话" : "暂无会话"}
+              暂无会话
             </div>
           ) : (
             recentSessions.map((s) => {
@@ -322,24 +290,12 @@ export function Sidebar({
             暂无项目，点击上方启动 Hub 或新建会话
           </div>
         ) : (
-          groups
-            .map((group) => {
-              if (!normalizedQuery) return group;
-              const matchProj = group.name.toLowerCase().includes(normalizedQuery);
-              const filtered = matchProj
-                ? group.sessions
-                : group.sessions.filter((s) => s.title.toLowerCase().includes(normalizedQuery));
-              if (!matchProj && filtered.length === 0) return null;
-              return { ...group, sessions: filtered };
-            })
-            .filter((g): g is ProjectGroup => g !== null)
-            .map((group) => {
+          groups.map((group) => {
             const isOpen =
-              normalizedQuery.length > 0 ||
-              (expanded[group.cwd] ??
-                (group.sessions.length > 0 &&
-                  groups.findIndex((g) => g.sessions.length > 0) ===
-                    groups.indexOf(group)));
+              expanded[group.cwd] ??
+              (group.sessions.length > 0 &&
+                groups.findIndex((g) => g.sessions.length > 0) ===
+                  groups.indexOf(group));
             const limit = showAll[group.cwd] ? group.sessions.length : 8;
             const visible = group.sessions.slice(0, limit);
             const remaining = group.sessions.length - visible.length;

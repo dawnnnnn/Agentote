@@ -11,8 +11,7 @@ struct FilesSheetView: View {
     @State private var isLoading = false
 
     var body: some View {
-        NavigationStack {
-            Group {
+        Group {
                 if isLoading {
                     ProgressView("Loading…")
                 } else if let errorMessage {
@@ -68,22 +67,18 @@ struct FilesSheetView: View {
             .navigationTitle(currentPath.isEmpty ? "Workspace Files" : (currentPath as NSString).lastPathComponent)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .topBarTrailing) {
                     if result?.entries == nil && !currentPath.isEmpty {
-                        Button("Back") {
+                        Button("上级") {
                             let parent = (currentPath as NSString).deletingLastPathComponent
                             Task { await load(path: parent == "." ? "" : parent) }
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
             }
             .task {
                 await load(path: "")
             }
-        }
     }
 
     private func load(path: String) async {

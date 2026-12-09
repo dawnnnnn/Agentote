@@ -15,6 +15,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEFAULT_MONO, DEFAULT_SANS, ZOOM_STEP, clampZoom } from "./fonts";
 import { resolveLocale } from "./i18n";
 import { SettingsModal } from "./components/SettingsModal";
+import { SearchSessionsModal } from "./components/SearchSessionsModal";
 import { Sidebar } from "./components/Sidebar";
 import { SplitResizer } from "./components/SplitResizer";
 import type {
@@ -55,7 +56,7 @@ export function App() {
   const lastSeqRef = useRef<Record<string, number>>({});
   const wsRef = useRef<WebSocket | null>(null);
 
-  const [modal, setModal] = useState<null | "pair" | "settings" | "add-host">(null);
+  const [modal, setModal] = useState<null | "pair" | "settings" | "add-host" | "search">(null);
   const [mobileClients, setMobileClients] = useState<ConnectedMobileClient[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [remoteHosts, setRemoteHosts] = useState<HostProfile[]>(() => {
@@ -150,6 +151,11 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setModal((m) => (m === "search" ? null : "search"));
+        return;
+      }
       let delta: number | null = null;
       if (e.key === "=" || e.key === "+") delta = ZOOM_STEP;
       else if (e.key === "-" || e.key === "_") delta = -ZOOM_STEP;
@@ -516,6 +522,7 @@ export function App() {
             }}
             onOpenPairPhone={() => setModal("pair")}
             onOpenAddHost={() => setModal("add-host")}
+            onOpenSearch={() => setModal("search")}
             onOpenSettings={() => {
               void getHubLocalInfo().then(setLocalInfo);
               setModal("settings");
@@ -617,6 +624,18 @@ export function App() {
               void connectHub(undefined, hosts[0]);
             }
           }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === "search" && (
+        <SearchSessionsModal
+          sessions={sessions}
+          hosts={hosts}
+          activeHostId={activeHost.id}
+          deviceName={deviceName}
+          timelines={timelines}
+          onSelectSession={(sid) => void openSession(sid)}
           onClose={() => setModal(null)}
         />
       )}

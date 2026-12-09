@@ -12,6 +12,7 @@ import {
   FileText,
   GitBranch,
   Hand,
+  Image as ImageIcon,
   Italic,
   List,
   PanelLeftOpen,
@@ -21,8 +22,10 @@ import {
   Square,
   ThumbsUp,
   Wrench,
+  X,
 } from "lucide-react";
 import type { HubApi } from "../api";
+import { FlatSelect } from "./FlatSelect";
 import type {
   AgentKind,
   ApprovalDecision,
@@ -131,6 +134,10 @@ export function SessionView({
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Array<{ id: string; kind: "image" | "file"; name: string; sizeText: string; dataUrl?: string }>
+  >([]);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showTakeOverPicker, setShowTakeOverPicker] = useState(false);
   const [showInspector, setShowInspector] = useState(true);
@@ -147,6 +154,8 @@ export function SessionView({
     const saved = Number(localStorage.getItem("agentote.inspectorWidth"));
     return Number.isFinite(saved) && saved >= 300 ? saved : 410;
   });
+  const inspectorPaneRef = useRef<HTMLElement>(null);
+  const dragStartWidthRef = useRef<number>(410);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const chatMaxWidth = chatWidth === "compact" ? 580 : chatWidth === "wide" ? 840 : 680;
@@ -235,13 +244,26 @@ export function SessionView({
     });
   };
 
-  const resizeInspector = (dx: number) => {
-    setInspectorWidth((w) => {
-      const maxW = Math.max(600, window.innerWidth - 260);
-      const next = Math.max(300, Math.min(maxW, w - dx));
-      localStorage.setItem("agentote.inspectorWidth", String(next));
-      return next;
-    });
+  const clampInspectorWidth = (w: number) => {
+    const maxW = Math.max(600, window.innerWidth - 260);
+    return Math.max(300, Math.min(maxW, w));
+  };
+
+  const handleInspectorDragStart = () => {
+    dragStartWidthRef.current = inspectorWidth;
+  };
+
+  const handleInspectorDragMove = (totalDx: number) => {
+    const next = clampInspectorWidth(dragStartWidthRef.current - totalDx);
+    if (inspectorPaneRef.current) {
+      inspectorPaneRef.current.style.width = `${next}px`;
+    }
+  };
+
+  const handleInspectorDragEnd = (totalDx: number) => {
+    const next = clampInspectorWidth(dragStartWidthRef.current - totalDx);
+    setInspectorWidth(next);
+    localStorage.setItem("agentote.inspectorWidth", String(next));
   };
 
   useEffect(() => {
@@ -373,10 +395,14 @@ export function SessionView({
   }, [entries]);
 
   const send = async () => {
-    const text = draft.trim();
-    if (!text) return;
+    const attachmentTokens = pendingAttachments
+      .map((a) => (a.kind === "image" && a.dataUrl ? `![${a.name}](${a.dataUrl})` : `@${a.name}`))
+      .join("\n");
+    const combined = [draft.trim(), attachmentTokens].filter(Boolean).join("\n");
+    if (!combined) return;
     onChangeDraft("");
-    await onSendMessage(text);
+    setPendingAttachments([]);
+    await onSendMessage(combined);
   };
 
   const handleTakeOver = async () => {
@@ -1065,16 +1091,19 @@ export function SessionView({
                         <Eye size={13} color="var(--accent)" />
                         <span>查看产物</span>
                       </button>
-                      <select
-                        className="inline-select"
-                        value={takeOverAgent}
-                        onChange={(e) => setTakeOverAgent(e.target.value as AgentKind)}
+                      <FlatSelect
+                        variant="inline"
+                        placement="up"
                         title="选择接管 Agent"
-                      >
-                        <option value="claude">Claude</option>
-                        <option value="codex">Codex</option>
-                        <option value="antigravity">Antigravity</option>
-                      </select>
+                        ariaLabel="选择接管 Agent"
+                        value={takeOverAgent}
+                        onChange={(v) => setTakeOverAgent(v as AgentKind)}
+                        options={[
+                          { value: "claude", label: "Claude" },
+                          { value: "codex", label: "Codex" },
+                          { value: "antigravity", label: "Antigravity" },
+                        ]}
+                      />
                       <button
                         className="stitch-pill-btn"
                         disabled={takingOver}
@@ -1169,11 +1198,55 @@ export function SessionView({
                           ))}
                     </div>
                   )}
+                  {pendingAttachments.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                      {pendingAttachments.map((att) => (
+                        <div
+                          key={att.id}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 8,
+                            padding: att.kind === "image" ? "4px 8px 4px 4px" : "6px 10px",
+                            borderRadius: 14,
+                            background: "var(--bg-card)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {att.kind === "image" && att.dataUrl ? (
+                            <img
+                              src={att.dataUrl}
+                              alt={att.name}
+                              style={{ width: 30, height: 30, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+                            />
+                          ) : (
+                            <FileText size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
+                          )}
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            <span style={{ fontSize: 12, fontWeight: 500 }}>{att.name}</span>
+                            <span style={{ fontSize: 10.5, color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>
+                              {att.sizeText}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="移除附件"
+                            className="icon-btn"
+                            onClick={() =>
+                              setPendingAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                            }
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <textarea
                     ref={composerRef}
                     className="composer-textarea"
                     style={{ minHeight: 42, maxHeight: 130 }}
-                    placeholder="输入指令、@引用文件或 / 快捷命令…"
+                    placeholder="输入指令、@引用文件、拖拽图片或 / 快捷命令..."
                     value={draft}
                     onChange={(e) => {
                       setCaretPos(e.target.selectionStart ?? e.target.value.length);
@@ -1218,58 +1291,77 @@ export function SessionView({
                     }}
                   />
                   <div className="composer-toolbar" style={{ marginTop: 6 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-secondary)" }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        <span className="status-dot" style={{ background: "var(--success)" }} />
-                        <span>权限已同步</span>
-                      </span>
-                      <span style={{ color: "var(--text-muted)" }}>{session.model || "Default"}</span>
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: 4 }}>
-                        <button type="button" className="icon-btn" title="加粗" onClick={() => insertFormat("bold")}>
-                          <Bold size={13} />
-                        </button>
-                        <button type="button" className="icon-btn" title="斜体" onClick={() => insertFormat("italic")}>
-                          <Italic size={13} />
-                        </button>
-                        <button type="button" className="icon-btn" title="行内代码" onClick={() => insertFormat("code")}>
-                          <Code size={13} />
-                        </button>
-                        <button type="button" className="icon-btn" title="无序列表" onClick={() => insertFormat("list")}>
-                          <List size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="附加文件或图片"
-                          onClick={() => fileInputRef.current?.click()}
-                        >
-                          <Paperclip size={13} />
-                        </button>
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/*,*/*"
-                          style={{ display: "none" }}
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (!f) return;
-                            if (f.type.startsWith("image/")) {
-                              const reader = new FileReader();
-                              reader.onload = () => {
-                                if (typeof reader.result === "string") {
-                                  const snippet = `![${f.name}](${reader.result})`;
-                                  onChangeDraft(draft ? `${draft}\n${snippet}` : snippet);
-                                }
-                              };
-                              reader.readAsDataURL(f);
-                            } else {
-                              const snippet = `@${f.name}`;
-                              onChangeDraft(draft ? `${draft} ${snippet}` : snippet);
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-secondary)" }}>
+                      <button
+                        type="button"
+                        className="stitch-pill-btn"
+                        style={{ padding: "4px 10px" }}
+                        onClick={() => imageInputRef.current?.click()}
+                        title="添加图片附件"
+                      >
+                        <ImageIcon size={14} />
+                        <span>图片</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="stitch-pill-btn"
+                        style={{ padding: "4px 10px" }}
+                        onClick={() => fileInputRef.current?.click()}
+                        title="添加文件附件"
+                      >
+                        <Paperclip size={14} />
+                        <span>文件</span>
+                      </button>
+                      <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/*"
+                        style={{ display: "none" }}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === "string") {
+                              setPendingAttachments((prev) => [
+                                ...prev,
+                                {
+                                  id: `${Date.now()}_${Math.random()}`,
+                                  kind: "image",
+                                  name: f.name,
+                                  sizeText: `${Math.max(1, Math.round(f.size / 1024))} KB`,
+                                  dataUrl: reader.result as string,
+                                },
+                              ]);
                             }
-                            e.target.value = "";
-                          }}
-                        />
-                      </div>
+                          };
+                          reader.readAsDataURL(f);
+                          e.target.value = "";
+                        }}
+                      />
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        style={{ display: "none" }}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          setPendingAttachments((prev) => [
+                            ...prev,
+                            {
+                              id: `${Date.now()}_${Math.random()}`,
+                              kind: "file",
+                              name: f.name,
+                              sizeText: `${Math.max(1, Math.round(f.size / 1024))} KB`,
+                            },
+                          ]);
+                          e.target.value = "";
+                        }}
+                      />
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 4 }}>
+                        <span className="status-dot" style={{ background: "var(--success)" }} />
+                        <span>{session.model || "Default"}</span>
+                      </span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
                       {showTakeOverPicker && (
@@ -1288,17 +1380,20 @@ export function SessionView({
                             zIndex: 25,
                           }}
                         >
-                          <select
-                            className="inline-select"
-                            value={takeOverAgent}
-                            onChange={(e) => setTakeOverAgent(e.target.value as AgentKind)}
+                          <FlatSelect
+                            variant="inline"
+                            placement="up"
                             title="选择接管 Agent"
-                          >
-                            <option value="claude">Claude Code</option>
-                            <option value="codex">Codex</option>
-                            <option value="antigravity">Antigravity</option>
-                            <option value="deepseek">DeepSeek Harness</option>
-                          </select>
+                            ariaLabel="选择接管 Agent"
+                            value={takeOverAgent}
+                            onChange={(v) => setTakeOverAgent(v as AgentKind)}
+                            options={[
+                              { value: "claude", label: "Claude Code" },
+                              { value: "codex", label: "Codex" },
+                              { value: "antigravity", label: "Antigravity" },
+                              { value: "deepseek", label: "DeepSeek Harness" },
+                            ]}
+                          />
                           <button
                             className="stitch-pill-btn"
                             disabled={takingOver}
@@ -1327,7 +1422,7 @@ export function SessionView({
                       ) : (
                         <button
                           className="submit-circle"
-                          disabled={!draft.trim()}
+                          disabled={!draft.trim() && pendingAttachments.length === 0}
                           onClick={() => void send()}
                           title="发送消息"
                         >
@@ -1345,8 +1440,13 @@ export function SessionView({
         {/* Right Docked Inspector Panel */}
         {showInspector && (
           <>
-            <SplitResizer onDragDelta={resizeInspector} />
+            <SplitResizer
+              onDragStart={handleInspectorDragStart}
+              onDragMove={handleInspectorDragMove}
+              onDragEnd={handleInspectorDragEnd}
+            />
             <InspectorPane
+              paneRef={inspectorPaneRef}
               width={inspectorWidth}
               api={api}
               session={session}

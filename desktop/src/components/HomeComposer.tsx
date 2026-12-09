@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ArrowUp, ChevronDown, Folder, Monitor } from "lucide-react";
+import { ArrowUp, Folder, Monitor } from "lucide-react";
 import type { AgentKind, WorkspaceOption } from "../types";
 import { pickWorkspaceDirectory } from "../api";
 import { agentLabel } from "./AgentIcon";
+import { FlatSelect } from "./FlatSelect";
 
 interface HomeComposerProps {
   deviceName: string;
@@ -99,38 +100,44 @@ export function HomeComposer({
               <span>·</span>
             </span>
 
-            <select
-              className="inline-select"
+            <FlatSelect
+              variant="inline"
+              ariaLabel="选择 Agent"
               value={agent}
-              onChange={(e) => setAgent(e.target.value as AgentKind)}
-            >
-              <option value="claude">{agentLabel("claude")}</option>
-              <option value="codex">{agentLabel("codex")}</option>
-              <option value="antigravity">{agentLabel("antigravity")}</option>
-            </select>
+              onChange={(v) => setAgent(v as AgentKind)}
+              options={[
+                { value: "claude", label: agentLabel("claude") },
+                { value: "codex", label: agentLabel("codex") },
+                { value: "antigravity", label: agentLabel("antigravity") },
+              ]}
+            />
 
             {agent === "claude" && (
               <>
-                <select
-                  className="inline-select"
+                <FlatSelect
+                  variant="inline"
+                  ariaLabel="权限模式"
                   value={permissionMode}
-                  onChange={(e) => setPermissionMode(e.target.value)}
-                >
-                  <option value="default">询问权限</option>
-                  <option value="acceptEdits">自动接受编辑</option>
-                  <option value="plan">仅规划 (Plan)</option>
-                </select>
+                  onChange={setPermissionMode}
+                  options={[
+                    { value: "default", label: "询问权限" },
+                    { value: "acceptEdits", label: "自动接受编辑" },
+                    { value: "plan", label: "仅规划 (Plan)" },
+                  ]}
+                />
 
-                <select
-                  className="inline-select"
+                <FlatSelect
+                  variant="inline"
+                  ariaLabel="选择模型"
                   value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                >
-                  <option value="">Default (recommended)</option>
-                  <option value="sonnet">Sonnet</option>
-                  <option value="opus">Opus</option>
-                  <option value="haiku">Haiku</option>
-                </select>
+                  onChange={setModel}
+                  options={[
+                    { value: "", label: "Default (recommended)" },
+                    { value: "sonnet", label: "Sonnet" },
+                    { value: "opus", label: "Opus" },
+                    { value: "haiku", label: "Haiku" },
+                  ]}
+                />
               </>
             )}
           </div>
@@ -150,29 +157,27 @@ export function HomeComposer({
         <div className="dir-pill">
           <Folder size={14} color="var(--text-secondary)" />
           <span style={{ fontWeight: 500 }}>项目目录</span>
-          <select
-            className="inline-select"
-            style={{ padding: "0 4px", color: "var(--text-secondary)", maxWidth: 340 }}
+          <FlatSelect
+            variant="inline"
+            ariaLabel="项目目录"
+            style={{ background: "transparent", padding: "2px 6px", color: "var(--text-secondary)", maxWidth: 340 }}
+            menuStyle={{ minWidth: 280 }}
             value={workspaces.some((w) => w.path === cwd) ? cwd : "__custom__"}
-            onChange={(e) => {
-              if (e.target.value === "__browse__") {
+            onChange={(v) => {
+              if (v === "__browse__") {
                 void handleBrowse();
-              } else if (e.target.value !== "__custom__") {
-                onChangeCwd(e.target.value);
+              } else if (v !== "__custom__") {
+                onChangeCwd(v);
               }
             }}
-          >
-            {workspaces.map((ws) => (
-              <option key={ws.path} value={ws.path}>
-                {ws.path}
-              </option>
-            ))}
-            {!workspaces.some((w) => w.path === cwd) && (
-              <option value="__custom__">{cwd}</option>
-            )}
-            <option value="__browse__">选择其他文件夹…</option>
-          </select>
-          <ChevronDown size={13} color="var(--text-secondary)" onClick={() => void handleBrowse()} />
+            options={[
+              ...workspaces.map((ws) => ({ value: ws.path, label: ws.path })),
+              ...(!workspaces.some((w) => w.path === cwd)
+                ? [{ value: "__custom__", label: cwd }]
+                : []),
+              { value: "__browse__", label: "选择其他文件夹…" },
+            ]}
+          />
         </div>
 
         <button className="btn" style={{ marginTop: 12 }} onClick={() => void handleBrowse()}>

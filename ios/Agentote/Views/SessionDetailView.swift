@@ -223,7 +223,12 @@ struct SessionDetailView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
+            .background {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(DeckTheme.surface.opacity(0.75))
+                    .ignoresSafeArea(edges: .top)
+            }
 
             if entries.isEmpty && store.loadingSessionIds.contains(session.id) {
                 VStack(spacing: 12) {
@@ -449,12 +454,12 @@ struct SessionDetailView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+            .background(DeckTheme.surfaceContainerLow.opacity(0.96), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(DeckTheme.surface)
+        .background(DeckTheme.surface.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: session.id) {
             workspaceFiles = []
@@ -469,13 +474,13 @@ struct SessionDetailView: View {
         .sheet(isPresented: $showArtifacts) {
             ArtifactsSheetView(sessionId: session.id)
         }
-        .sheet(isPresented: $showFiles) {
-            FilesSheetView(sessionId: session.id)
-        }
         .sheet(isPresented: $showTerminal) {
             QuickTerminalSheetView(sessionId: session.id)
         }
-        .sheet(isPresented: $showReader) {
+        .navigationDestination(isPresented: $showFiles) {
+            FilesSheetView(sessionId: session.id)
+        }
+        .navigationDestination(isPresented: $showReader) {
             MarkdownReaderSheetView(
                 sessionId: session.id,
                 deviceName: store.deviceDisplayName,

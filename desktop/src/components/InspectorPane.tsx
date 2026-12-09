@@ -25,6 +25,7 @@ export type InspectorTab = "diff" | "files" | "terminal" | "artifacts";
 
 interface InspectorPaneProps {
   width: number;
+  paneRef?: React.RefObject<HTMLElement | null>;
   api: HubApi;
   session: SessionSummary;
   activeTab: InspectorTab;
@@ -36,6 +37,7 @@ interface InspectorPaneProps {
 
 export function InspectorPane({
   width,
+  paneRef,
   api,
   session,
   activeTab,
@@ -48,7 +50,7 @@ export function InspectorPane({
   const [refreshTick, setRefreshTick] = useState(0);
 
   return (
-    <aside className="inspector-pane" style={{ width }}>
+    <aside ref={paneRef} className="inspector-pane" style={{ width }}>
       <div className="inspector-tabs" data-tauri-drag-region>
         <button
           className={`inspector-tab ${activeTab === "diff" ? "active" : ""}`}
