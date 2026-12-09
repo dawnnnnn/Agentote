@@ -53,6 +53,9 @@ struct WSServerFrame: Codable {
     let type: String
     let event: HubEvent?
     let session: SessionSummary?
+    let ok: Bool?
+    let error: String?
+    let sessionId: String?
 }
 
 final class HubClient {
@@ -237,6 +240,10 @@ final class HubClient {
         sendJSON(payload)
     }
 
+    var isWebSocketOpen: Bool {
+        webSocketTask?.state == .running
+    }
+
     func sendRead(sessionId: String, seq: Int?) {
         var payload: [String: Any] = [
             "type": "session.read",
@@ -250,6 +257,24 @@ final class HubClient {
 
     func sendPong() {
         sendJSON(["type": "pong"])
+    }
+
+    func sendWSMessage(sessionId: String, text: String, clientMsgId: String) {
+        sendJSON([
+            "type": "session.send",
+            "sessionId": sessionId,
+            "text": text,
+            "clientMsgId": clientMsgId,
+        ])
+    }
+
+    func sendWSApproval(sessionId: String, approvalId: String, decision: ApprovalDecision) {
+        sendJSON([
+            "type": "approval.respond",
+            "sessionId": sessionId,
+            "approvalId": approvalId,
+            "decision": decision.rawValue,
+        ])
     }
 
     private func sendJSON(_ payload: [String: Any]) {

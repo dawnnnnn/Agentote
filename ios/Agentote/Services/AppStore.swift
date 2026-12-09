@@ -316,18 +316,39 @@ final class AppStore {
     }
 
     func sendMessage(sessionId: String, text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
         suggestionsBySession[sessionId] = []
+        let clientMsgId = UUID().uuidString
+        var items = timelineBySession[sessionId] ?? []
+        items.append(
+            TimelineEntry(
+                id: "opt_\(clientMsgId)",
+                timestamp: ISO8601DateFormatter().string(from: Date()),
+                kind: .userMessage(text: trimmed)
+            )
+        )
+        timelineBySession[sessionId] = items
+
+        if client.isWebSocketOpen {
+            client.sendWSMessage(sessionId: sessionId, text: trimmed, clientMsgId: clientMsgId)
+            return
+        }
         do {
-            try await client.sendMessage(sessionId: sessionId, text: text)
+            try await client.sendMessage(sessionId: sessionId, text: trimmed)
         } catch {
             connectionError = error.localizedDescription
         }
     }
 
     func respondApproval(sessionId: String, approvalId: String, decision: ApprovalDecision) async {
+        pendingApprovalsBySession[sessionId]?.removeAll { $0.id == approvalId }
+        if client.isWebSocketOpen {
+            client.sendWSApproval(sessionId: sessionId, approvalId: approvalId, decision: decision)
+            return
+        }
         do {
             try await client.respondApproval(sessionId: sessionId, approvalId: approvalId, decision: decision)
-            pendingApprovalsBySession[sessionId]?.removeAll { $0.id == approvalId }
         } catch {
             connectionError = error.localizedDescription
         }
@@ -384,6 +405,8 @@ final class AppStore {
                         self.client.subscribe(sessionId: sid, afterSeq: self.lastSeqBySession[sid] ?? 0)
                     } else if frame.type == "session.updated", let s = frame.session {
                         self.upsertSessionLocal(s)
+                    } else if frame.type == "ack", frame.ok == false, let err = frame.error {
+                        self.connectionError = err
                     } else if frame.type == "event", let ev = frame.event {
                         self.apply(event: ev)
                         if ev.sessionId == self.selectedSessionId {
@@ -501,7 +524,17 @@ final class AppStore {
         switch event.type {
         case "message.user":
             if let text = event.payload["text"]?.stringValue {
-                items.append(TimelineEntry(id: "ev_\(event.seq)", timestamp: event.timestamp, kind: .userMessage(text: text)))
+                let realEntry = TimelineEntry(id: "ev_\(event.seq)", timestamp: event.timestamp, kind: .userMessage(text: text))
+                if let optIdx = items.firstIndex(where: {
+                    $0.id.hasPrefix("opt_") && {
+                        if case .userMessage(let t) = $0.kind { return t == text }
+                        return false
+                    }()
+                }) {
+                    items[optIdx] = realEntry
+                } else {
+                    items.append(realEntry)
+                }
             }
 
         case "message.delta":

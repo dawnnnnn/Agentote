@@ -239,7 +239,15 @@ export function App() {
       const items = [...(prev[sid] || [])];
 
       if (ev.type === "message.user" && typeof ev.payload.text === "string") {
-        items.push({ id: `ev_${ev.seq}`, kind: "user", text: ev.payload.text });
+        const optIdx = items.findIndex(
+          (i) => i.id.startsWith("opt_") && i.kind === "user" && i.text === ev.payload.text
+        );
+        const realItem = { id: `ev_${ev.seq}`, kind: "user" as const, text: ev.payload.text };
+        if (optIdx >= 0) {
+          items[optIdx] = realItem;
+        } else {
+          items.push(realItem);
+        }
       } else if (ev.type === "message.delta" && typeof ev.payload.text === "string") {
         const last = items[items.length - 1];
         if (last && last.kind === "assistant" && last.isStreaming) {
@@ -388,9 +396,30 @@ export function App() {
             session?: SessionSummary;
             event?: HubEvent;
             mobileClients?: ConnectedMobileClient[];
+            ok?: boolean;
+            error?: string;
+            sessionId?: string;
           };
           if (frame.type === "ping") {
             ws.send(JSON.stringify({ type: "pong" }));
+            return;
+          }
+          if (frame.type === "ack") {
+            if (frame.ok === false && frame.error && frame.sessionId) {
+              const sid = frame.sessionId;
+              setTimelines((prev) => ({
+                ...prev,
+                [sid]: [
+                  ...(prev[sid] || []),
+                  {
+                    id: `err_${Date.now()}`,
+                    kind: "notice",
+                    text: frame.error || "Request failed",
+                    isError: true,
+                  },
+                ],
+              }));
+            }
             return;
           }
           if (
@@ -623,13 +652,53 @@ export function App() {
                 return updated;
               });
             }}
-            onSendMessage={(text) => {
-              setSuggestions((p) => ({ ...p, [selectedSession.id]: [] }));
-              return api.sendMessage(selectedSession.id, text);
+            onSendMessage={async (text) => {
+              const sid = selectedSession.id;
+              const trimmed = text.trim();
+              if (!trimmed) return;
+              setSuggestions((p) => ({ ...p, [sid]: [] }));
+              const clientMsgId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+              setTimelines((prev) => ({
+                ...prev,
+                [sid]: [
+                  ...(prev[sid] || []),
+                  { id: `opt_${clientMsgId}`, kind: "user", text: trimmed },
+                ],
+              }));
+              const ws = wsRef.current;
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: "session.send",
+                    sessionId: sid,
+                    text: trimmed,
+                    clientMsgId,
+                  })
+                );
+                return;
+              }
+              return api.sendMessage(sid, trimmed);
             }}
-            onRespondApproval={(aid, decision: ApprovalDecision) =>
-              api.respondApproval(selectedSession.id, aid, decision)
-            }
+            onRespondApproval={async (aid, decision: ApprovalDecision) => {
+              const sid = selectedSession.id;
+              setApprovals((p) => ({
+                ...p,
+                [sid]: (p[sid] || []).filter((a) => a.id !== aid),
+              }));
+              const ws = wsRef.current;
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: "approval.respond",
+                    sessionId: sid,
+                    approvalId: aid,
+                    decision,
+                  })
+                );
+                return;
+              }
+              return api.respondApproval(sid, aid, decision);
+            }}
             onCancel={() => api.cancelSession(selectedSession.id)}
             sidebarCollapsed={sidebarCollapsed}
             onExpandSidebar={() => setSidebarCollapsed(false)}

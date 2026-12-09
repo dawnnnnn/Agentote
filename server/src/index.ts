@@ -26,16 +26,25 @@ interface WsClientData {
   lastPongAt: number;
 }
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers": "Authorization, Content-Type",
-      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    },
-  });
+function jsonResponse(data: unknown, status = 200, req?: Request): Response {
+  const json = JSON.stringify(data);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  };
+  if (
+    req &&
+    json.length > 2048 &&
+    req.headers.get("accept-encoding")?.toLowerCase().includes("gzip")
+  ) {
+    const gz = Bun.gzipSync(Buffer.from(json, "utf8"));
+    headers["Content-Encoding"] = "gzip";
+    headers["Vary"] = "Accept-Encoding";
+    return new Response(gz, { status, headers });
+  }
+  return new Response(json, { status, headers });
 }
 
 function isAuthorized(req: Request, url: URL, token: string): boolean {
@@ -334,10 +343,14 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
 
         // GET /api/sessions
         if (req.method === "GET" && url.pathname === "/api/sessions") {
-          return jsonResponse({
-            sessions: hub.listSessions(),
-            pendingApprovals: hub.store.listPendingApprovals(),
-          });
+          return jsonResponse(
+            {
+              sessions: hub.listSessions(),
+              pendingApprovals: hub.store.listPendingApprovals(),
+            },
+            200,
+            req
+          );
         }
 
         // POST /api/sessions
@@ -364,7 +377,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
 
           if (req.method === "GET" && subPath === "/events") {
             const afterSeq = Number(url.searchParams.get("afterSeq") || 0);
-            return jsonResponse({ events: hub.getEvents(sessionId, afterSeq) });
+            return jsonResponse({ events: hub.getEvents(sessionId, afterSeq) }, 200, req);
           }
 
           if (req.method === "POST" && subPath === "/read") {
@@ -390,7 +403,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
 
           if (req.method === "GET" && subPath === "/diff") {
             const diff = await hub.getDiff(sessionId);
-            return jsonResponse({ diff });
+            return jsonResponse({ diff }, 200, req);
           }
 
           if (req.method === "POST" && subPath === "/worktree/cleanup") {
@@ -502,6 +515,11 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             sessionId?: string;
             afterSeq?: number;
             seq?: number;
+            text?: string;
+            approvalId?: string;
+            decision?: ApprovalDecision;
+            reason?: string;
+            clientMsgId?: string;
             cursors?: Record<string, number>;
           };
           if (msg.type === "pong") {
@@ -509,6 +527,75 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
           }
           if (msg.type === "ping") {
             ws.send(JSON.stringify({ type: "pong", timestamp: new Date().toISOString() }));
+            return;
+          }
+          if (msg.type === "session.send" && msg.sessionId && msg.text?.trim()) {
+            const sid = msg.sessionId;
+            const text = msg.text.trim();
+            const clientMsgId = msg.clientMsgId;
+            void hub
+              .sendMessage(sid, text)
+              .then(() => {
+                ws.send(
+                  JSON.stringify({
+                    type: "ack",
+                    action: "session.send",
+                    sessionId: sid,
+                    clientMsgId,
+                    ok: true,
+                  })
+                );
+              })
+              .catch((err) => {
+                ws.send(
+                  JSON.stringify({
+                    type: "ack",
+                    action: "session.send",
+                    sessionId: sid,
+                    clientMsgId,
+                    ok: false,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                );
+              });
+            return;
+          }
+          if (
+            msg.type === "approval.respond" &&
+            msg.sessionId &&
+            msg.approvalId &&
+            msg.decision
+          ) {
+            const sid = msg.sessionId;
+            const aid = msg.approvalId;
+            const decision = msg.decision;
+            const reason = msg.reason;
+            const clientMsgId = msg.clientMsgId;
+            void hub
+              .respondApproval(sid, aid, decision, reason)
+              .then(() => {
+                ws.send(
+                  JSON.stringify({
+                    type: "ack",
+                    action: "approval.respond",
+                    sessionId: sid,
+                    clientMsgId,
+                    ok: true,
+                  })
+                );
+              })
+              .catch((err) => {
+                ws.send(
+                  JSON.stringify({
+                    type: "ack",
+                    action: "approval.respond",
+                    sessionId: sid,
+                    clientMsgId,
+                    ok: false,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                );
+              });
             return;
           }
           if (msg.type === "session.read" && msg.sessionId) {

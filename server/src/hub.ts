@@ -40,6 +40,15 @@ export class AgentHub {
   private readonly notifier: Notifier;
   private readonly eventListeners = new Set<EventListener>();
   private readonly sessionListeners = new Set<SessionListListener>();
+  private readonly deltaBuffers = new Map<
+    string,
+    {
+      type: "message.delta" | "thinking.delta";
+      text: string;
+      timestamp: string;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
 
   constructor(private readonly config: HubConfig) {
     this.store = new HubStore(config.dbPath);
@@ -72,6 +81,14 @@ export class AgentHub {
         return updated;
       },
       emitEvent: (sessionId, type, payload, timestamp) => {
+        if (
+          (type === "message.delta" || (type === "thinking.delta" && !payload.complete)) &&
+          typeof payload.text === "string"
+        ) {
+          this.enqueueDelta(sessionId, type, payload.text, timestamp);
+          return;
+        }
+        this.flushDelta(sessionId);
         this.recordAndBroadcastEvent(sessionId, type, payload, timestamp);
       },
       registerApproval: (approval) => {
@@ -112,6 +129,9 @@ export class AgentHub {
   }
 
   async stop(): Promise<void> {
+    for (const sessionId of Array.from(this.deltaBuffers.keys())) {
+      this.flushDelta(sessionId);
+    }
     for (const adapter of this.adapters.values()) {
       if (adapter.stop) {
         await adapter.stop();
@@ -347,6 +367,48 @@ export class AgentHub {
     }
 
     return results.slice(0, 40);
+  }
+
+  private enqueueDelta(
+    sessionId: string,
+    type: "message.delta" | "thinking.delta",
+    text: string,
+    timestamp?: string
+  ): void {
+    const existing = this.deltaBuffers.get(sessionId);
+    if (existing && existing.type === type) {
+      existing.text += text;
+      if (timestamp) existing.timestamp = timestamp;
+      return;
+    }
+    if (existing) {
+      this.flushDelta(sessionId);
+    }
+    const timer = setTimeout(() => {
+      this.flushDelta(sessionId);
+    }, 35);
+    if (typeof timer.unref === "function") {
+      timer.unref();
+    }
+    this.deltaBuffers.set(sessionId, {
+      type,
+      text,
+      timestamp: timestamp || new Date().toISOString(),
+      timer,
+    });
+  }
+
+  private flushDelta(sessionId: string): void {
+    const buf = this.deltaBuffers.get(sessionId);
+    if (!buf) return;
+    clearTimeout(buf.timer);
+    this.deltaBuffers.delete(sessionId);
+    this.recordAndBroadcastEvent(
+      sessionId,
+      buf.type,
+      { text: buf.text },
+      buf.timestamp
+    );
   }
 
   private recordAndBroadcastEvent(

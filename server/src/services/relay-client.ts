@@ -102,7 +102,11 @@ export function createRelayController(
       });
       const resHeaders: Record<string, string> = {};
       res.headers.forEach((v, k) => {
-        if (!["transfer-encoding", "connection"].includes(k.toLowerCase())) {
+        if (
+          !["transfer-encoding", "connection", "content-encoding", "content-length"].includes(
+            k.toLowerCase()
+          )
+        ) {
           resHeaders[k] = v;
         }
       });
