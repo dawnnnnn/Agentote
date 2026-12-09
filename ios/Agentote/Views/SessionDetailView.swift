@@ -341,6 +341,30 @@ struct SessionDetailView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                 }
+            } else if !session.readOnly && session.status != .running {
+                let quickFollowUps = [
+                    store.l("继续执行", "Continue"),
+                    store.l("先跑测试验证", "Run tests to verify"),
+                    store.l("总结当前改动", "Summarize changes"),
+                    store.l("只改当前文件", "Only edit current file"),
+                ]
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(quickFollowUps, id: \.self) { text in
+                            Button {
+                                Task { await store.sendMessage(sessionId: session.id, text: text) }
+                            } label: {
+                                Text(text)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                }
             }
 
             if !session.readOnly {
@@ -732,6 +756,7 @@ private struct TimelineRowView: View {
     let agentName: String
     let onOpenReader: (String, String?) -> Void
     @State private var isExpanded = false
+    @State private var showFullToolOutput = false
     @State private var isLiked = false
     @State private var isCopied = false
 
@@ -910,10 +935,25 @@ private struct TimelineRowView: View {
                     }
                     if let output, !output.isEmpty {
                         Divider()
-                        Text(output)
+                        let lines = output.components(separatedBy: .newlines)
+                        let isLong = lines.count > 8 || output.count > 450
+                        let preview = isLong && !showFullToolOutput
+                            ? lines.prefix(6).joined(separator: "\n") + "\n… (\(lines.count) lines)"
+                            : output
+                        Text(preview)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if isLong {
+                            Button {
+                                showFullToolOutput.toggle()
+                            } label: {
+                                Text(showFullToolOutput ? "收起输出" : "展开完整输出 (\(lines.count) 行)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(DeckTheme.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.top, 6)

@@ -41,7 +41,12 @@ final class AppStore {
         didSet { UserDefaults.standard.set(notifyOnComplete, forKey: "agentote.notifyOnComplete") }
     }
     var liveActivityEnabled: Bool {
-        didSet { UserDefaults.standard.set(liveActivityEnabled, forKey: "agentote.liveActivityEnabled") }
+        didSet {
+            UserDefaults.standard.set(liveActivityEnabled, forKey: "agentote.liveActivityEnabled")
+            if !liveActivityEnabled {
+                liveActivityManager.endAll()
+            }
+        }
     }
     var backgroundMirrorEnabled: Bool {
         didSet { UserDefaults.standard.set(backgroundMirrorEnabled, forKey: "agentote.backgroundMirrorEnabled") }
@@ -519,7 +524,9 @@ final class AppStore {
             sessions.insert(updated, at: 0)
         }
         sessions.sort { $0.updatedAt > $1.updatedAt }
-        liveActivityManager.sync(session: updated)
+        if liveActivityEnabled {
+            liveActivityManager.sync(session: updated)
+        }
     }
 
     private func apply(event: HubEvent) {
@@ -612,7 +619,7 @@ final class AppStore {
                     )
                 )
             }
-            if let s = sessions.first(where: { $0.id == sid }) {
+            if liveActivityEnabled, let s = sessions.first(where: { $0.id == sid }) {
                 let compact = inputSummary.replacingOccurrences(of: "\n", with: " ").prefix(48)
                 liveActivityManager.sync(session: s, currentStep: "\(name) · \(compact)")
             }
@@ -637,7 +644,7 @@ final class AppStore {
                     list.append(req)
                     pendingApprovalsBySession[sid] = list
                 }
-                if let s = sessions.first(where: { $0.id == sid }) {
+                if liveActivityEnabled, let s = sessions.first(where: { $0.id == sid }) {
                     liveActivityManager.sync(session: s, currentStep: "\(toolName): \(summary)")
                 }
                 notificationCoordinator.scheduleApprovalNotification(

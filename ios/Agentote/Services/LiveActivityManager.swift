@@ -68,4 +68,13 @@ final class LiveActivityManager {
     private func existingActivity(for sessionId: String) -> Activity<AgentActivityAttributes>? {
         Activity<AgentActivityAttributes>.activities.first { $0.attributes.sessionId == sessionId }
     }
+
+    func endAll() {
+        for activity in Activity<AgentActivityAttributes>.activities {
+            Task {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+        activitiesBySession.removeAll()
+    }
 }
