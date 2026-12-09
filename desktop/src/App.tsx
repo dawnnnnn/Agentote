@@ -618,6 +618,7 @@ export function App() {
             width={sidebarWidth}
             deviceName={deviceName}
             isConnected={isConnected}
+            isE2ee={Boolean(activeHost.e2eKey || pairInfo?.e2eKey)}
             hosts={hosts}
             activeHostId={activeHost.id}
             mobileClients={mobileClients}
@@ -736,6 +737,7 @@ export function App() {
             cwd={cwd}
             workspaces={workspaces}
             activeSessions={sessions}
+            loadBranches={(targetCwd) => api.branches(targetCwd).then((r) => r.branches)}
             onChangeCwd={setCwd}
             onCreateSession={async (opts) => {
               const { session } = await api.createSession(opts);

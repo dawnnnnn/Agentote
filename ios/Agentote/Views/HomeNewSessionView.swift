@@ -12,6 +12,8 @@ struct HomeNewSessionView: View {
     @State private var model: String = ""
     @State private var prompt: String = ""
     @State private var worktree: Bool = false
+    @State private var baseBranch: String = ""
+    @State private var branches: [String] = []
     @State private var permissionMode: String = "default"
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String? = nil
@@ -336,6 +338,25 @@ struct HomeNewSessionView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(DeckTheme.primaryContainer.opacity(0.45), in: Capsule())
+
+                        if !branches.isEmpty {
+                            Menu {
+                                Button(store.l("基于当前 HEAD", "From current HEAD")) {
+                                    baseBranch = ""
+                                }
+                                Divider()
+                                ForEach(branches, id: \.self) { b in
+                                    Button(b) { baseBranch = b }
+                                }
+                            } label: {
+                                Text(baseBranch.isEmpty ? "HEAD" : baseBranch)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(DeckTheme.surfaceContainerLow, in: Capsule())
+                            }
+                        }
                     }
                 }
 
@@ -454,6 +475,12 @@ struct HomeNewSessionView: View {
                 cwd = newValue
             }
         }
+        .onChange(of: worktree) { _, enabled in
+            if enabled {
+                let target = effectiveCwd
+                Task { branches = await store.fetchBranches(cwd: target) }
+            }
+        }
         .alert("输入工作目录路径", isPresented: $showCustomCwdAlert) {
             TextField("/Users/you/project", text: $customCwdDraft)
                 .autocorrectionDisabled()
@@ -483,6 +510,7 @@ struct HomeNewSessionView: View {
                 model: model,
                 prompt: text,
                 worktree: worktree,
+                baseBranch: baseBranch.isEmpty ? nil : baseBranch,
                 permissionMode: permissionMode
             )
             prompt = ""

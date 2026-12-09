@@ -730,6 +730,26 @@ export function AddHostModal({
               fontSize: 11.5,
             }}
           />
+
+          <label style={{ color: "var(--text-secondary)", marginTop: 4 }}>
+            E2EE Key（可选，粘贴配对链接自动填入）
+          </label>
+          <input
+            type="password"
+            value={e2eKey}
+            onChange={(e) => setE2eKey(e.target.value)}
+            placeholder="32-byte base64url key (ek)"
+            style={{
+              width: "100%",
+              padding: "7px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-card)",
+              color: "var(--text-primary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11.5,
+            }}
+          />
         </div>
 
         {error && <div style={{ color: "var(--danger)", fontSize: 12 }}>{error}</div>}

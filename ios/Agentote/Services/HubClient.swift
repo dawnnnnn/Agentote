@@ -27,7 +27,12 @@ struct CreateSessionBody: Codable {
     let model: String?
     let prompt: String?
     let worktree: Bool?
+    let baseBranch: String?
     let permissionMode: String?
+}
+
+struct BranchesResponse: Codable {
+    let branches: [String]
 }
 
 struct CreateSessionResponse: Codable {
@@ -210,6 +215,12 @@ final class HubClient {
     func fetchWorkspaces() async throws -> [WorkspaceOption] {
         let res: WorkspacesResponse = try await perform(try makeRequest("/api/workspaces"))
         return res.workspaces
+    }
+
+    func fetchBranches(cwd: String) async throws -> [String] {
+        let encoded = cwd.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cwd
+        let res: BranchesResponse = try await perform(try makeRequest("/api/git/branches?cwd=\(encoded)"))
+        return res.branches
     }
 
     func fetchEvents(sessionId: String, afterSeq: Int) async throws -> [HubEvent] {

@@ -131,6 +131,7 @@ export function SessionView({
   chatWidth = "medium",
 }: SessionViewProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expandedToolOutputs, setExpandedToolOutputs] = useState<Record<string, boolean>>({});
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -665,11 +666,37 @@ export function SessionView({
                                                 {t.inputSummary}
                                               </pre>
                                             )}
-                                            {t.output && (
-                                              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--text-primary)" }}>
-                                                {t.output}
-                                              </pre>
-                                            )}
+                                            {t.output && (() => {
+                                              const outLines = t.output.split("\n");
+                                              const isLong = outLines.length > 8 || t.output.length > 450;
+                                              const showFull = Boolean(expandedToolOutputs[t.id]);
+                                              const displayed =
+                                                isLong && !showFull
+                                                  ? `${outLines.slice(0, 6).join("\n")}\n… (${outLines.length} 行)`
+                                                  : t.output;
+                                              return (
+                                                <div>
+                                                  <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "var(--text-primary)" }}>
+                                                    {displayed}
+                                                  </pre>
+                                                  {isLong && (
+                                                    <button
+                                                      type="button"
+                                                      className="btn"
+                                                      style={{ marginTop: 6, padding: "2px 8px", fontSize: 11 }}
+                                                      onClick={() =>
+                                                        setExpandedToolOutputs((p) => ({
+                                                          ...p,
+                                                          [t.id]: !p[t.id],
+                                                        }))
+                                                      }
+                                                    >
+                                                      {showFull ? "收起输出" : `展开完整输出 (${outLines.length} 行)`}
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              );
+                                            })()}
                                           </div>
                                         )}
                                       </div>
@@ -960,12 +987,30 @@ export function SessionView({
             </div>
           </div>
 
-          {firstApproval && (
+          {firstApproval && (() => {
+            const lowerTool = firstApproval.toolName.toLowerCase();
+            const lowerSum = firstApproval.summary.toLowerCase();
+            const isHighRisk = [
+              "rm ", "rm -", "git push", "git reset --hard", "sudo ",
+              "chmod ", "chown ", "mkfs", "dd if=", "drop table", "delete from",
+            ].some((p) => lowerSum.includes(p));
+            const isLowRisk =
+              !isHighRisk &&
+              ["read", "glob", "grep", "ls", "websearch", "webfetch", "list"].some((t) =>
+                lowerTool.includes(t)
+              );
+            const riskColor = isHighRisk
+              ? "var(--danger)"
+              : isLowRisk
+                ? "var(--success)"
+                : "var(--warning)";
+            const riskLabel = isHighRisk ? "HIGH RISK" : isLowRisk ? "LOW RISK" : "REVIEW";
+            return (
             <div style={{ maxWidth: 740, width: "100%", margin: "0 auto 10px", padding: "0 24px" }}>
               <div
                 style={{
                   background: "var(--bg-sidebar)",
-                  border: "1px solid rgba(245,158,35,0.5)",
+                  border: `1.5px solid ${riskColor}`,
                   borderRadius: 14,
                   padding: 14,
                   display: "flex",
@@ -974,9 +1019,22 @@ export function SessionView({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13 }}>
-                  <Hand size={15} color="var(--warning)" />
+                  <Hand size={15} color={riskColor} />
                   <span>{firstApproval.title}</span>
-                  <span style={{ marginLeft: "auto", fontSize: 11, fontFamily: "monospace", color: "var(--warning)" }}>
+                  <span
+                    style={{
+                      marginLeft: "auto",
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: "2px 7px",
+                      borderRadius: 999,
+                      background: `color-mix(in srgb, ${riskColor} 16%, transparent)`,
+                      color: riskColor,
+                    }}
+                  >
+                    {riskLabel}
+                  </span>
+                  <span style={{ fontSize: 11, fontFamily: "monospace", color: riskColor }}>
                     {firstApproval.toolName}
                   </span>
                 </div>
@@ -988,6 +1046,7 @@ export function SessionView({
                     background: "rgba(0,0,0,0.3)",
                     fontSize: 12,
                     whiteSpace: "pre-wrap",
+                    color: isHighRisk ? "var(--danger)" : "inherit",
                   }}
                 >
                   {firstApproval.summary}
@@ -1014,7 +1073,8 @@ export function SessionView({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {suggestions.length > 0 && !session.readOnly && (
             <div

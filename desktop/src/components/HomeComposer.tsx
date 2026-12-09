@@ -10,6 +10,7 @@ interface HomeComposerProps {
   cwd: string;
   workspaces: WorkspaceOption[];
   activeSessions?: SessionSummary[];
+  loadBranches?: (cwd: string) => Promise<string[]>;
   onChangeCwd: (cwd: string) => void;
   onCreateSession: (opts: {
     agent: AgentKind;
@@ -17,6 +18,7 @@ interface HomeComposerProps {
     prompt: string;
     model?: string;
     worktree?: boolean;
+    baseBranch?: string;
     permissionMode?: string;
   }) => Promise<void>;
 }
@@ -26,6 +28,7 @@ export function HomeComposer({
   cwd,
   workspaces,
   activeSessions = [],
+  loadBranches,
   onChangeCwd,
   onCreateSession,
 }: HomeComposerProps) {
@@ -33,6 +36,8 @@ export function HomeComposer({
   const [agent, setAgent] = useState<AgentKind>("claude");
   const [permissionMode, setPermissionMode] = useState("default");
   const [worktree, setWorktree] = useState(false);
+  const [baseBranch, setBaseBranch] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
   const [model, setModel] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +61,24 @@ export function HomeComposer({
 
   return () => document.removeEventListener("mousedown", onDown);
   }, [showMoreMenu]);
+
+  useEffect(() => {
+    if (!worktree || !cwd.trim() || !loadBranches) {
+      setBranches([]);
+      return;
+    }
+    let cancelled = false;
+    void loadBranches(cwd.trim())
+      .then((list) => {
+        if (!cancelled) setBranches(list);
+      })
+      .catch(() => {
+        if (!cancelled) setBranches([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [worktree, cwd, loadBranches]);
 
   const canSubmit = prompt.trim().length > 0 && cwd.trim().length > 0 && !submitting;
 
@@ -96,6 +119,7 @@ export function HomeComposer({
         prompt: text,
         model: model || undefined,
         worktree,
+        baseBranch: worktree && baseBranch ? baseBranch : undefined,
         permissionMode,
       });
       setPrompt("");
@@ -445,6 +469,18 @@ export function HomeComposer({
                   <GitBranch size={12} />
                   {worktree ? "Worktree 已开启" : "Worktree 隔离"}
                 </button>
+                {worktree && branches.length > 0 && (
+                  <FlatSelect
+                    className="composer-pill-select"
+                    style={{ borderRadius: 999, padding: "4px 10px", fontSize: 12 }}
+                    value={baseBranch}
+                    onChange={setBaseBranch}
+                    options={[
+                      { value: "", label: "基于当前 HEAD" },
+                      ...branches.map((b) => ({ value: b, label: `基于 ${b}` })),
+                    ]}
+                  />
+                )}
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                   支持 ⌘/Ctrl + Enter 发送{permissionMode !== "default" ? ` · 权限: ${permissionMode}` : ""}
                 </span>

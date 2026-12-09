@@ -75,6 +75,23 @@ struct SidebarView: View {
                             Text(store.l("已连接设备", "Connected Devices"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
+                            if store.isConnected {
+                                HStack(spacing: 4) {
+                                    if store.isE2eeActive {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(DeckTheme.success)
+                                    }
+                                    if !store.connectionRoute.isEmpty {
+                                        Text(store.connectionRoute)
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(store.isE2eeActive ? DeckTheme.success : .secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(DeckTheme.surfaceContainerLow, in: Capsule())
+                            }
                             Spacer()
                             Button {
                                 onOpenSettings()
@@ -441,10 +458,19 @@ private struct SidebarSessionRow: View {
                         .frame(width: 18, alignment: .center)
                 }
 
-                Text(session.title)
-                    .font(.subheadline)
-                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title)
+                        .font(.subheadline)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                    if let wtPath = session.worktreePath, !wtPath.isEmpty,
+                       let wtBranch = session.worktreeBranch ?? session.branch {
+                        Text("⎇ \(wtBranch)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(DeckTheme.accent)
+                            .lineLimit(1)
+                    }
+                }
 
                 Spacer(minLength: 4)
 

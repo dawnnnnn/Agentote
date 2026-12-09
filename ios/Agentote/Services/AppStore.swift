@@ -64,6 +64,8 @@ final class AppStore {
 
     var isConnected = false
     var isConnecting = false
+    var connectionRoute: String = ""
+    var isE2eeActive: Bool { !e2eKey.isEmpty }
     var loadingSessionIds: Set<String> = []
     var sessionLoadError: [String: String] = [:]
     var connectionError: String?
@@ -228,6 +230,7 @@ final class AppStore {
         let trimmedLan = lanURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedLan.isEmpty, trimmedLan != hubURL,
               let url = URL(string: trimmedLan.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/health") else {
+            connectionRoute = hubURL.contains("127.0.0.1") || hubURL.contains("localhost") ? "Local" : "Relay"
             return hubURL
         }
         var req = URLRequest(url: url)
@@ -235,11 +238,13 @@ final class AppStore {
         do {
             let (_, response) = try await URLSession.shared.data(for: req)
             if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                connectionRoute = "LAN"
                 return trimmedLan
             }
         } catch {
             // LAN unreachable; fall back to hubURL (Relay / public URL)
         }
+        connectionRoute = "Relay"
         return hubURL
     }
 
@@ -300,6 +305,12 @@ final class AppStore {
         }
     }
 
+    func fetchBranches(cwd: String) async -> [String] {
+        let trimmed = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return (try? await client.fetchBranches(cwd: trimmed)) ?? []
+    }
+
     func createSession(
         agent: AgentKind,
         cwd: String,
@@ -307,6 +318,7 @@ final class AppStore {
         model: String?,
         prompt: String?,
         worktree: Bool,
+        baseBranch: String? = nil,
         permissionMode: String
     ) async throws -> SessionSummary {
         let session = try await client.createSession(
@@ -317,6 +329,7 @@ final class AppStore {
                 model: model?.isEmpty == true ? nil : model,
                 prompt: prompt?.isEmpty == true ? nil : prompt,
                 worktree: worktree,
+                baseBranch: worktree && baseBranch?.isEmpty == false ? baseBranch : nil,
                 permissionMode: permissionMode
             )
         )

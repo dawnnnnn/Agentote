@@ -3,6 +3,7 @@ import {
   Clock,
   Folder,
   FolderOpen,
+  Lock,
   PanelLeftClose,
   Plus,
   RefreshCw,
@@ -38,6 +39,7 @@ interface SidebarProps {
   width: number;
   deviceName: string;
   isConnected: boolean;
+  isE2ee?: boolean;
   hosts: HostProfile[];
   activeHostId: string;
   mobileClients: ConnectedMobileClient[];
@@ -62,6 +64,7 @@ export function Sidebar({
   width,
   deviceName,
   isConnected,
+  isE2ee = false,
   hosts,
   activeHostId,
   mobileClients,
@@ -425,8 +428,25 @@ export function Sidebar({
           <div className="truncate" style={{ fontSize: 12.5, fontWeight: 600 }}>
             {username}
           </div>
-          <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-            {isConnected ? tr(locale, "Hub 运行中 · :8787", "Hub Running · :8787") : tr(locale, "Hub 未连接", "Hub Disconnected")}
+          <div style={{ fontSize: 11, color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: 6 }}>
+            <span>
+              {isConnected ? tr(locale, "Hub 运行中 · :8787", "Hub Running · :8787") : tr(locale, "Hub 未连接", "Hub Disconnected")}
+            </span>
+            {isConnected && isE2ee && (
+              <span
+                title={tr(locale, "已开启 AES-256-GCM 端到端加密", "AES-256-GCM E2EE Active")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 3,
+                  color: "var(--success)",
+                  fontSize: 10,
+                  fontWeight: 600,
+                }}
+              >
+                <Lock size={10} /> E2EE
+              </span>
+            )}
           </div>
         </div>
         <button className="icon-btn" onClick={onOpenSettings} title={tr(locale, "Hub 状态与设置", "Hub Status & Settings")}>
