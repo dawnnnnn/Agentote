@@ -9,6 +9,7 @@ export interface HubConfig {
   token: string;
   hubId: string;
   hubSecret: string;
+  e2eKey: string;
   relayUrl?: string;
   dataDir: string;
   dbPath: string;
@@ -31,6 +32,7 @@ interface PersistedConfig {
   token: string;
   hubId?: string;
   hubSecret?: string;
+  e2eKey?: string;
   relayUrl?: string;
   barkUrl?: string;
   geminiApiKey?: string;
@@ -56,6 +58,10 @@ export function loadConfig(): HubConfig {
       persisted.hubSecret = randomBytes(24).toString("hex");
       dirty = true;
     }
+    if (!persisted.e2eKey) {
+      persisted.e2eKey = randomBytes(32).toString("base64url");
+      dirty = true;
+    }
     if (dirty) {
       writeFileSync(configPath, JSON.stringify(persisted, null, 2), { mode: 0o600 });
     }
@@ -64,6 +70,7 @@ export function loadConfig(): HubConfig {
       token: randomBytes(24).toString("hex"),
       hubId: randomBytes(8).toString("hex"),
       hubSecret: randomBytes(24).toString("hex"),
+      e2eKey: randomBytes(32).toString("base64url"),
       workspaceRoots: [
         join(home, "Mist", "labs"),
         join(home, "Projects"),
@@ -106,6 +113,7 @@ export function loadConfig(): HubConfig {
     token: process.env.AGENTOTE_TOKEN || persisted.token,
     hubId: process.env.AGENTOTE_HUB_ID || persisted.hubId!,
     hubSecret: process.env.AGENTOTE_HUB_SECRET || persisted.hubSecret!,
+    e2eKey: process.env.AGENTOTE_E2E_KEY || persisted.e2eKey!,
     relayUrl: cliRelayUrl || process.env.AGENTOTE_RELAY_URL || persisted.relayUrl,
     dataDir,
     dbPath: process.env.AGENTOTE_DB_PATH || join(dataDir, "hub.sqlite"),

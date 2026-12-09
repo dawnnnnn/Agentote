@@ -6,6 +6,7 @@ import {
   startLocalHub,
   stopLocalHub,
 } from "./api";
+import { decryptBox, encryptBox, importE2eKey } from "./crypto";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { NotchActionPayload, NotchStatePayload } from "./components/NotchIsland";
 import { HomeComposer } from "./components/HomeComposer";
@@ -59,6 +60,20 @@ export function App() {
   });
   const lastSeqRef = useRef<Record<string, number>>({});
   const wsRef = useRef<WebSocket | null>(null);
+  const e2eCryptoKeyRef = useRef<CryptoKey | null>(null);
+  const sendWsPayload = useCallback((ws: WebSocket | null, payload: Record<string, unknown>) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const key = e2eCryptoKeyRef.current;
+    if (key && payload.type !== "ping" && payload.type !== "pong") {
+      void encryptBox(key, JSON.stringify(payload)).then((box) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "e2e", v: 1, box }));
+        }
+      });
+      return;
+    }
+    ws.send(JSON.stringify(payload));
+  }, []);
 
   const [modal, setModal] = useState<null | "pair" | "settings" | "add-host" | "search">(null);
   const [mobileClients, setMobileClients] = useState<ConnectedMobileClient[]>([]);
@@ -190,17 +205,18 @@ export function App() {
       name: health?.deviceName || "本机",
       baseUrl: "http://127.0.0.1:8787",
       token: localToken,
+      e2eKey: pairInfo?.e2eKey,
       isLocal: true,
     };
     return [localHost, ...remoteHosts];
-  }, [health?.deviceName, localToken, remoteHosts]);
+  }, [health?.deviceName, localToken, pairInfo?.e2eKey, remoteHosts]);
 
   const activeHost = hosts.find((h) => h.id === activeHostId) || hosts[0];
   const activeHostRef = useRef(activeHost);
   activeHostRef.current = activeHost;
   const api = useMemo(
-    () => new HubApi(activeHost.baseUrl, activeHost.token),
-    [activeHost.baseUrl, activeHost.token]
+    () => new HubApi(activeHost.baseUrl, activeHost.token, activeHost.e2eKey),
+    [activeHost.baseUrl, activeHost.token, activeHost.e2eKey]
   );
 
   const applyEvent = useCallback((ev: HubEvent) => {
@@ -344,11 +360,19 @@ export function App() {
       return;
     }
 
-    const client = new HubApi(target.baseUrl, tok);
+    const effectiveE2eKey = target.e2eKey;
+    const client = new HubApi(target.baseUrl, tok, effectiveE2eKey);
     try {
-      const [h, p, sRes, wRes] = await Promise.all([
+      const [h, p] = await Promise.all([
         client.health(),
         client.pairInfo().catch(() => null),
+      ]);
+      const resolvedE2e = effectiveE2eKey || p?.e2eKey;
+      if (resolvedE2e && !client.e2eKey) {
+        client.e2eKey = resolvedE2e;
+      }
+      e2eCryptoKeyRef.current = resolvedE2e ? await importE2eKey(resolvedE2e).catch(() => null) : null;
+      const [sRes, wRes] = await Promise.all([
         client.sessions(),
         client.workspaces().catch(() => ({ workspaces: [] })),
       ]);
@@ -373,26 +397,25 @@ export function App() {
         .replace(/^https:\/\//i, "wss://")
         .replace(/^http:\/\//i, "ws://");
       const ws = new WebSocket(
-        `${wsBase}/ws?token=${encodeURIComponent(tok)}&client=desktop`
+        `${wsBase}/ws?token=${encodeURIComponent(tok)}&client=desktop${e2eCryptoKeyRef.current ? "&e2e=1" : ""}`
       );
       wsRef.current = ws;
       ws.onopen = () => {
         reconnectAttemptRef.current = 0;
         const activeSid = selectedSessionIdRef.current;
         if (activeSid) {
-          ws.send(
-            JSON.stringify({
-              type: "subscribe",
-              sessionId: activeSid,
-              afterSeq: lastSeqRef.current[activeSid] || 0,
-            })
-          );
+          sendWsPayload(ws, {
+            type: "subscribe",
+            sessionId: activeSid,
+            afterSeq: lastSeqRef.current[activeSid] || 0,
+          });
         }
       };
-      ws.onmessage = (msg) => {
+      ws.onmessage = async (msg) => {
         try {
-          const frame = JSON.parse(String(msg.data)) as {
+          let frame = JSON.parse(String(msg.data)) as {
             type: string;
+            box?: string;
             session?: SessionSummary;
             event?: HubEvent;
             mobileClients?: ConnectedMobileClient[];
@@ -400,6 +423,10 @@ export function App() {
             error?: string;
             sessionId?: string;
           };
+          if (frame.type === "e2e" && frame.box && e2eCryptoKeyRef.current) {
+            const plain = await decryptBox(e2eCryptoKeyRef.current, frame.box);
+            frame = JSON.parse(plain);
+          }
           if (frame.type === "ping") {
             ws.send(JSON.stringify({ type: "pong" }));
             return;
@@ -440,13 +467,11 @@ export function App() {
               frame.event.sessionId === selectedSessionIdRef.current &&
               document.visibilityState === "visible"
             ) {
-              ws.send(
-                JSON.stringify({
-                  type: "session.read",
-                  sessionId: frame.event.sessionId,
-                  seq: frame.event.seq,
-                })
-              );
+              sendWsPayload(ws, {
+                type: "session.read",
+                sessionId: frame.event.sessionId,
+                seq: frame.event.seq,
+              });
             }
           }
         } catch {
@@ -519,20 +544,16 @@ export function App() {
     for (const ev of events) applyEvent(ev);
     const maxSeq = lastSeqRef.current[sessionId] || 0;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: "subscribe",
-          sessionId,
-          afterSeq: maxSeq,
-        })
-      );
-      wsRef.current.send(
-        JSON.stringify({
-          type: "session.read",
-          sessionId,
-          seq: maxSeq || undefined,
-        })
-      );
+      sendWsPayload(wsRef.current, {
+        type: "subscribe",
+        sessionId,
+        afterSeq: maxSeq,
+      });
+      sendWsPayload(wsRef.current, {
+        type: "session.read",
+        sessionId,
+        seq: maxSeq || undefined,
+      });
     } else {
       void api.markRead(sessionId, maxSeq || undefined).catch(() => {});
     }
@@ -667,14 +688,12 @@ export function App() {
               }));
               const ws = wsRef.current;
               if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(
-                  JSON.stringify({
-                    type: "session.send",
-                    sessionId: sid,
-                    text: trimmed,
-                    clientMsgId,
-                  })
-                );
+                sendWsPayload(ws, {
+                  type: "session.send",
+                  sessionId: sid,
+                  text: trimmed,
+                  clientMsgId,
+                });
                 return;
               }
               return api.sendMessage(sid, trimmed);
@@ -687,14 +706,12 @@ export function App() {
               }));
               const ws = wsRef.current;
               if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(
-                  JSON.stringify({
-                    type: "approval.respond",
-                    sessionId: sid,
-                    approvalId: aid,
-                    decision,
-                  })
-                );
+                sendWsPayload(ws, {
+                  type: "approval.respond",
+                  sessionId: sid,
+                  approvalId: aid,
+                  decision,
+                });
                 return;
               }
               return api.respondApproval(sid, aid, decision);

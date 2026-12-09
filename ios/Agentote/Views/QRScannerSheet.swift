@@ -6,6 +6,7 @@ struct PairingPayload {
     let token: String
     let lanUrl: String?
     let hubId: String?
+    let e2eKey: String?
 
     static func parse(_ raw: String) -> PairingPayload? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -17,14 +18,21 @@ struct PairingPayload {
            !url.isEmpty, !token.isEmpty {
             let lanUrl = components.queryItems?.first(where: { $0.name == "lanUrl" })?.value
             let hubId = components.queryItems?.first(where: { $0.name == "hubId" })?.value
-            return PairingPayload(url: url, token: token, lanUrl: lanUrl, hubId: hubId)
+            let e2eKey = components.queryItems?.first(where: { $0.name == "ek" || $0.name == "e2eKey" })?.value
+            return PairingPayload(url: url, token: token, lanUrl: lanUrl, hubId: hubId, e2eKey: e2eKey)
         }
 
         if let data = trimmed.data(using: .utf8),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: String],
            let url = json["url"], let token = json["token"],
            !url.isEmpty, !token.isEmpty {
-            return PairingPayload(url: url, token: token, lanUrl: json["lanUrl"], hubId: json["hubId"])
+            return PairingPayload(
+                url: url,
+                token: token,
+                lanUrl: json["lanUrl"],
+                hubId: json["hubId"],
+                e2eKey: json["ek"] ?? json["e2eKey"]
+            )
         }
         return nil
     }

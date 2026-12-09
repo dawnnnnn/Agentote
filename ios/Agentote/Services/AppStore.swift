@@ -16,6 +16,9 @@ final class AppStore {
     var token: String {
         didSet { UserDefaults.standard.set(token, forKey: "agentote.token") }
     }
+    var e2eKey: String {
+        didSet { UserDefaults.standard.set(e2eKey, forKey: "agentote.e2eKey") }
+    }
     var appLockEnabled: Bool {
         didSet { UserDefaults.standard.set(appLockEnabled, forKey: "agentote.appLock") }
     }
@@ -87,9 +90,11 @@ final class AppStore {
         let savedURL = UserDefaults.standard.string(forKey: "agentote.hubURL") ?? "http://127.0.0.1:8787"
         let savedLanURL = UserDefaults.standard.string(forKey: "agentote.lanURL") ?? ""
         let savedToken = UserDefaults.standard.string(forKey: "agentote.token") ?? ""
+        let savedE2eKey = UserDefaults.standard.string(forKey: "agentote.e2eKey") ?? ""
         self.hubURL = savedURL
         self.lanURL = savedLanURL
         self.token = savedToken
+        self.e2eKey = savedE2eKey
         self.appLockEnabled = UserDefaults.standard.bool(forKey: "agentote.appLock")
         self.appLocale = UserDefaults.standard.string(forKey: "agentote.locale") ?? "system"
         self.colorMode = UserDefaults.standard.string(forKey: "agentote.colorMode") ?? "system"
@@ -116,7 +121,7 @@ final class AppStore {
         let initialHostId = UserDefaults.standard.string(forKey: "agentote.activeHostId") ?? initialHosts.first?.id ?? ""
         self.activeHostId = initialHostId
         self.lastSeqBySession = UserDefaults.standard.dictionary(forKey: "agentote.lastSeq.\(initialHostId)") as? [String: Int] ?? [:]
-        self.client = HubClient(baseURLString: savedURL, token: savedToken)
+        self.client = HubClient(baseURLString: savedURL, token: savedToken, e2eKey: savedE2eKey.isEmpty ? nil : savedE2eKey)
         self.notificationCoordinator.configure { [weak self] sid, aid, decision in
             Task { @MainActor [weak self] in
                 await self?.respondApproval(sessionId: sid, approvalId: aid, decision: decision)
@@ -240,7 +245,7 @@ final class AppStore {
         defer { isConnecting = false }
 
         let targetURL = await resolveBestBaseURL()
-        client = HubClient(baseURLString: targetURL, token: token)
+        client = HubClient(baseURLString: targetURL, token: token, e2eKey: e2eKey.isEmpty ? nil : e2eKey)
 
         do {
             let h = try await client.fetchHealth()
@@ -438,6 +443,7 @@ final class AppStore {
         hubURL = payload.url
         lanURL = payload.lanUrl ?? ""
         token = payload.token
+        e2eKey = payload.e2eKey ?? ""
         let hostId = payload.hubId ?? payload.url
         let displayName = URL(string: payload.url)?.host ?? "Mac Hub"
         let profile = HostProfile(
@@ -445,7 +451,8 @@ final class AppStore {
             name: displayName,
             hubURL: payload.url,
             lanURL: payload.lanUrl ?? "",
-            token: payload.token
+            token: payload.token,
+            e2eKey: payload.e2eKey
         )
         if let idx = hosts.firstIndex(where: { $0.id == hostId || $0.hubURL == payload.url }) {
             hosts[idx] = profile
@@ -465,6 +472,7 @@ final class AppStore {
         hubURL = host.hubURL
         lanURL = host.lanURL
         token = host.token
+        e2eKey = host.e2eKey ?? ""
         selectedSessionId = nil
         sessions = []
         workspaces = []

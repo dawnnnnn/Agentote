@@ -602,6 +602,7 @@ export function AddHostModal({
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [token, setToken] = useState("");
+  const [e2eKey, setE2eKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -614,8 +615,10 @@ export function AddHostModal({
         const u = parsed.searchParams.get("url") || "";
         const t = parsed.searchParams.get("token") || "";
         const h = parsed.searchParams.get("hubId") || "";
+        const ek = parsed.searchParams.get("ek") || parsed.searchParams.get("e2eKey") || "";
         if (u) setBaseUrl(u);
         if (t) setToken(t);
+        if (ek) setE2eKey(ek);
         if (h && !name) setName(`Host ${h.slice(0, 6)}`);
       } catch {
         // ignore invalid uri
@@ -640,6 +643,7 @@ export function AddHostModal({
         name: name.trim() || h.deviceName || cleanUrl,
         baseUrl: cleanUrl,
         token: cleanTok,
+        e2eKey: e2eKey.trim() || undefined,
       });
       onClose();
     } catch (err) {

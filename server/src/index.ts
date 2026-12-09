@@ -2,6 +2,7 @@ import type { ServerWebSocket } from "bun";
 import { loadConfig, savePersistedConfigPatch, type HubConfig } from "./config";
 import { AgentHub } from "./hub";
 import type { ApprovalDecision, CreateSessionInput } from "./protocol/types";
+import { decodeE2eKey, decryptBox, encryptBox } from "./services/crypto";
 import {
   buildPairingUri,
   detectBestHubUrl,
@@ -24,6 +25,7 @@ interface WsClientData {
   clientName: string;
   connectedAt: string;
   lastPongAt: number;
+  useE2e?: boolean;
 }
 
 function jsonResponse(data: unknown, status = 200, req?: Request): Response {
@@ -62,6 +64,25 @@ export function createServer(
   relayCtl?: RelayController
 ) {
   const sockets = new Set<ServerWebSocket<WsClientData>>();
+  const e2eKeyBuf = config.e2eKey ? decodeE2eKey(config.e2eKey) : null;
+
+  const sendWsFrame = (
+    ws: ServerWebSocket<WsClientData>,
+    payload: Record<string, unknown>
+  ) => {
+    const json = JSON.stringify(payload);
+    if (
+      ws.data.useE2e &&
+      e2eKeyBuf &&
+      payload.type !== "ping" &&
+      payload.type !== "pong" &&
+      payload.type !== "hello"
+    ) {
+      ws.send(JSON.stringify({ type: "e2e", v: 1, box: encryptBox(e2eKeyBuf, json) }));
+      return;
+    }
+    ws.send(json);
+  };
 
   const getConnectedClientsSummary = () => {
     const mobileClients: Array<{ name: string; connectedAt: string }> = [];
@@ -80,31 +101,31 @@ export function createServer(
   };
 
   const broadcastClients = () => {
-    const frame = JSON.stringify({
+    const payload = {
       type: "clients.updated",
       ...getConnectedClientsSummary(),
-    });
+    };
     for (const ws of sockets) {
-      ws.send(frame);
+      sendWsFrame(ws, payload);
     }
   };
 
   hub.onEvent((event) => {
-    const frame = JSON.stringify({ type: "event", event });
+    const payload = { type: "event", event };
     for (const ws of sockets) {
       if (
         ws.data.subscribedSessions.size === 0 ||
         ws.data.subscribedSessions.has(event.sessionId)
       ) {
-        ws.send(frame);
+        sendWsFrame(ws, payload);
       }
     }
   });
 
   hub.onSessionUpdate((session) => {
-    const frame = JSON.stringify({ type: "session.updated", session });
+    const payload = { type: "session.updated", session };
     for (const ws of sockets) {
-      ws.send(frame);
+      sendWsFrame(ws, payload);
     }
   });
 
@@ -158,7 +179,12 @@ export function createServer(
           lanUrl,
           hubId: config.hubId,
           token: config.token,
-          pairingUri: buildPairingUri(hubUrl, config.token, { lanUrl, hubId: config.hubId }),
+          e2eKey: config.e2eKey,
+          pairingUri: buildPairingUri(hubUrl, config.token, {
+            lanUrl,
+            hubId: config.hubId,
+            e2eKey: config.e2eKey,
+          }),
         });
       }
 
@@ -225,6 +251,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             clientName,
             connectedAt: new Date().toISOString(),
             lastPongAt: Date.now(),
+            useE2e: url.searchParams.get("e2e") === "1",
           },
         });
         if (upgraded) return undefined;
@@ -232,6 +259,53 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
       }
 
       try {
+        if (req.method === "POST" && url.pathname === "/api/e2e") {
+          if (!e2eKeyBuf) {
+            return jsonResponse({ error: "E2EE not configured" }, 501);
+          }
+          const envelope = (await req.json()) as { v?: number; box?: string };
+          if (!envelope.box) {
+            return jsonResponse({ error: "Missing encrypted box" }, 400);
+          }
+          const inner = JSON.parse(decryptBox(e2eKeyBuf, envelope.box)) as {
+            method?: string;
+            path?: string;
+            headers?: Record<string, string>;
+            body?: string;
+          };
+          const innerPath = inner.path && inner.path.startsWith("/") ? inner.path : "/health";
+          const innerMethod = (inner.method || "GET").toUpperCase();
+          const innerHeaders = new Headers(inner.headers || {});
+          innerHeaders.set("Authorization", `Bearer ${config.token}`);
+          // Avoid double-gzip inside E2EE JSON envelope
+          innerHeaders.delete("accept-encoding");
+          const innerReq = new Request(`http://127.0.0.1${innerPath}`, {
+            method: innerMethod,
+            headers: innerHeaders,
+            body:
+              innerMethod === "GET" || innerMethod === "HEAD"
+                ? undefined
+                : inner.body,
+          });
+          const innerRes = await server.fetch(innerReq);
+          const resBody = await innerRes.text();
+          const resHeaders: Record<string, string> = {};
+          innerRes.headers.forEach((v, k) => {
+            if (!["content-encoding", "content-length"].includes(k.toLowerCase())) {
+              resHeaders[k] = v;
+            }
+          });
+          const resBox = encryptBox(
+            e2eKeyBuf,
+            JSON.stringify({
+              status: innerRes.status,
+              headers: resHeaders,
+              body: resBody,
+            })
+          );
+          return jsonResponse({ v: 1, box: resBox }, 200, req);
+        }
+
         if (req.method === "GET" && url.pathname === "/api/clients") {
           return jsonResponse(getConnectedClientsSummary());
         }
@@ -482,7 +556,8 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
         ws.send(
           JSON.stringify({
             type: "hello",
-            serverVersion: "0.3.0",
+            serverVersion: "0.4.0",
+            e2e: Boolean(e2eKeyBuf),
             adapters: ["claude", "codex", "antigravity"],
             ...getConnectedClientsSummary(),
           })
@@ -510,8 +585,9 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
         }
         try {
           ws.data.lastPongAt = Date.now();
-          const msg = JSON.parse(String(raw)) as {
+          let rawPayload = JSON.parse(String(raw)) as {
             type: string;
+            box?: string;
             sessionId?: string;
             afterSeq?: number;
             seq?: number;
@@ -522,6 +598,11 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             clientMsgId?: string;
             cursors?: Record<string, number>;
           };
+          if (rawPayload.type === "e2e" && typeof rawPayload.box === "string" && e2eKeyBuf) {
+            ws.data.useE2e = true;
+            rawPayload = JSON.parse(decryptBox(e2eKeyBuf, rawPayload.box));
+          }
+          const msg = rawPayload;
           if (msg.type === "pong") {
             return;
           }
@@ -536,27 +617,23 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             void hub
               .sendMessage(sid, text)
               .then(() => {
-                ws.send(
-                  JSON.stringify({
-                    type: "ack",
-                    action: "session.send",
-                    sessionId: sid,
-                    clientMsgId,
-                    ok: true,
-                  })
-                );
+                sendWsFrame(ws, {
+                  type: "ack",
+                  action: "session.send",
+                  sessionId: sid,
+                  clientMsgId,
+                  ok: true,
+                });
               })
               .catch((err) => {
-                ws.send(
-                  JSON.stringify({
-                    type: "ack",
-                    action: "session.send",
-                    sessionId: sid,
-                    clientMsgId,
-                    ok: false,
-                    error: err instanceof Error ? err.message : String(err),
-                  })
-                );
+                sendWsFrame(ws, {
+                  type: "ack",
+                  action: "session.send",
+                  sessionId: sid,
+                  clientMsgId,
+                  ok: false,
+                  error: err instanceof Error ? err.message : String(err),
+                });
               });
             return;
           }
@@ -574,27 +651,23 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             void hub
               .respondApproval(sid, aid, decision, reason)
               .then(() => {
-                ws.send(
-                  JSON.stringify({
-                    type: "ack",
-                    action: "approval.respond",
-                    sessionId: sid,
-                    clientMsgId,
-                    ok: true,
-                  })
-                );
+                sendWsFrame(ws, {
+                  type: "ack",
+                  action: "approval.respond",
+                  sessionId: sid,
+                  clientMsgId,
+                  ok: true,
+                });
               })
               .catch((err) => {
-                ws.send(
-                  JSON.stringify({
-                    type: "ack",
-                    action: "approval.respond",
-                    sessionId: sid,
-                    clientMsgId,
-                    ok: false,
-                    error: err instanceof Error ? err.message : String(err),
-                  })
-                );
+                sendWsFrame(ws, {
+                  type: "ack",
+                  action: "approval.respond",
+                  sessionId: sid,
+                  clientMsgId,
+                  ok: false,
+                  error: err instanceof Error ? err.message : String(err),
+                });
               });
             return;
           }
@@ -608,7 +681,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
               ws.data.subscribedSessions.add(sid);
               const missed = hub.getEvents(sid, Number(afterSeq) || 0);
               for (const event of missed) {
-                ws.send(JSON.stringify({ type: "event", event }));
+                sendWsFrame(ws, { type: "event", event });
               }
             }
             return;
@@ -617,7 +690,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             ws.data.subscribedSessions.add(msg.sessionId);
             const missed = hub.getEvents(msg.sessionId, msg.afterSeq ?? 0);
             for (const event of missed) {
-              ws.send(JSON.stringify({ type: "event", event }));
+              sendWsFrame(ws, { type: "event", event });
             }
             return;
           }

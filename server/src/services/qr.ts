@@ -403,7 +403,7 @@ export function detectBestHubUrl(port: number, publicUrlOverride?: string): stri
 export function buildPairingUri(
   hubUrl: string,
   token: string,
-  extras?: { lanUrl?: string; hubId?: string }
+  extras?: { lanUrl?: string; hubId?: string; e2eKey?: string }
 ): string {
   let uri = `agentote://pair?url=${encodeURIComponent(hubUrl)}&token=${encodeURIComponent(token)}`;
   if (extras?.lanUrl && extras.lanUrl !== hubUrl) {
@@ -411,6 +411,9 @@ export function buildPairingUri(
   }
   if (extras?.hubId) {
     uri += `&hubId=${encodeURIComponent(extras.hubId)}`;
+  }
+  if (extras?.e2eKey) {
+    uri += `&ek=${encodeURIComponent(extras.e2eKey)}`;
   }
   return uri;
 }

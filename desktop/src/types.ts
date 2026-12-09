@@ -61,6 +61,7 @@ export interface PairInfoResponse {
   lanUrl?: string;
   hubId?: string;
   token: string;
+  e2eKey?: string;
   pairingUri: string;
 }
 
@@ -90,6 +91,7 @@ export interface HostProfile {
   name: string;
   baseUrl: string;
   token: string;
+  e2eKey?: string;
   isLocal?: boolean;
 }
 

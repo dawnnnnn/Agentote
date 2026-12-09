@@ -263,6 +263,7 @@ struct HostProfile: Codable, Identifiable, Equatable {
     var hubURL: String
     var lanURL: String
     var token: String
+    var e2eKey: String?
 }
 
 struct HubEvent: Codable, Identifiable {

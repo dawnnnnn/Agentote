@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { decryptBox, encryptBox, importE2eKey } from "./crypto";
 import type {
   ApprovalDecision,
   ArtifactItem,
@@ -72,12 +73,57 @@ export async function pickWorkspaceDirectory(defaultPath?: string): Promise<stri
 }
 
 export class HubApi {
+  private e2eCryptoKeyPromise: Promise<CryptoKey> | null = null;
+
   constructor(
     public baseUrl: string,
-    public token: string
+    public token: string,
+    public e2eKey?: string
   ) {}
 
+  private getE2eKey(): Promise<CryptoKey> | null {
+    if (!this.e2eKey) return null;
+    if (!this.e2eCryptoKeyPromise) {
+      this.e2eCryptoKeyPromise = importE2eKey(this.e2eKey);
+    }
+    return this.e2eCryptoKeyPromise;
+  }
+
   private async req<T>(path: string, init?: RequestInit): Promise<T> {
+    const keyPromise = this.getE2eKey();
+    if (keyPromise && path !== "/health" && path !== "/pair-info") {
+      const key = await keyPromise;
+      const innerPayload = JSON.stringify({
+        method: init?.method || "GET",
+        path,
+        headers: init?.headers || {},
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      const box = await encryptBox(key, innerPayload);
+      const res = await fetch(`${this.baseUrl}/api/e2e`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ v: 1, box }),
+      });
+      if (!res.ok) {
+        const msg = await res.text();
+        throw new Error(msg || `HTTP ${res.status}`);
+      }
+      const env = (await res.json()) as { v: number; box: string };
+      const innerText = await decryptBox(key, env.box);
+      const innerRes = JSON.parse(innerText) as {
+        status: number;
+        body: string;
+      };
+      if (innerRes.status < 200 || innerRes.status >= 300) {
+        throw new Error(innerRes.body || `HTTP ${innerRes.status}`);
+      }
+      return JSON.parse(innerRes.body) as T;
+    }
+
     const res = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: {

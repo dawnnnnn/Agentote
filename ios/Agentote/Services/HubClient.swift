@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum HubError: LocalizedError {
@@ -51,6 +52,7 @@ struct WorkspacesResponse: Codable {
 
 struct WSServerFrame: Codable {
     let type: String
+    let box: String?
     let event: HubEvent?
     let session: SessionSummary?
     let ok: Bool?
@@ -58,9 +60,48 @@ struct WSServerFrame: Codable {
     let sessionId: String?
 }
 
+private struct E2EEnvelope: Codable {
+    let v: Int
+    let box: String
+}
+
+private struct E2EResponseInner: Codable {
+    let status: Int
+    let body: String
+}
+
 final class HubClient {
     var baseURLString: String
     var token: String
+    var e2eKey: String?
+
+    private var symmetricKey: SymmetricKey? {
+        guard let raw = e2eKey, !raw.isEmpty else { return nil }
+        var normalized = raw.replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = normalized.count % 4
+        if rem > 0 {
+            normalized += String(repeating: "=", count: 4 - rem)
+        }
+        guard let data = Data(base64Encoded: normalized), data.count == 32 else { return nil }
+        return SymmetricKey(data: data)
+    }
+
+    private func encryptBox(_ plaintext: String) -> String? {
+        guard let key = symmetricKey,
+              let data = plaintext.data(using: .utf8),
+              let sealed = try? AES.GCM.seal(data, using: key),
+              let combined = sealed.combined else { return nil }
+        return combined.base64EncodedString()
+    }
+
+    private func decryptBox(_ boxBase64: String) -> String? {
+        guard let key = symmetricKey,
+              let combined = Data(base64Encoded: boxBase64),
+              let sealed = try? AES.GCM.SealedBox(combined: combined),
+              let plain = try? AES.GCM.open(sealed, using: key) else { return nil }
+        return String(data: plain, encoding: .utf8)
+    }
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var pingTask: Task<Void, Never>?
@@ -68,9 +109,10 @@ final class HubClient {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
-    init(baseURLString: String, token: String) {
+    init(baseURLString: String, token: String, e2eKey: String? = nil) {
         self.baseURLString = baseURLString
         self.token = token
+        self.e2eKey = e2eKey
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 15
         self.session = URLSession(configuration: cfg)
@@ -93,6 +135,56 @@ final class HubClient {
     }
 
     private func perform<T: Decodable>(_ req: URLRequest) async throws -> T {
+        if symmetricKey != nil, let url = req.url {
+            let trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let basePrefix = URL(string: trimmed)?.path ?? ""
+            var relPath = url.path
+            if !basePrefix.isEmpty, basePrefix != "/", relPath.hasPrefix(basePrefix) {
+                relPath = String(relPath.dropFirst(basePrefix.count))
+            }
+            if let q = url.query, !q.isEmpty {
+                relPath += "?\(q)"
+            }
+            if relPath != "/health" && relPath != "/pair-info" {
+                var innerPayload: [String: Any] = [
+                    "method": req.httpMethod ?? "GET",
+                    "path": relPath,
+                ]
+                if let bodyData = req.httpBody, let bodyStr = String(data: bodyData, encoding: .utf8) {
+                    innerPayload["body"] = bodyStr
+                }
+                if let innerJSON = try? JSONSerialization.data(withJSONObject: innerPayload),
+                   let innerStr = String(data: innerJSON, encoding: .utf8),
+                   let box = encryptBox(innerStr) {
+                    let e2eReq = try makeRequest(
+                        "/api/e2e",
+                        method: "POST",
+                        body: try encoder.encode(E2EEnvelope(v: 1, box: box))
+                    )
+                    let env: E2EEnvelope = try await performPlain(e2eReq)
+                    guard let plain = decryptBox(env.box),
+                          let plainData = plain.data(using: .utf8) else {
+                        throw HubError.serverError("Failed to decrypt E2EE response")
+                    }
+                    let innerRes = try decoder.decode(E2EResponseInner.self, from: plainData)
+                    if innerRes.status == 401 {
+                        throw HubError.unauthorized
+                    }
+                    guard (200...299).contains(innerRes.status) else {
+                        throw HubError.serverError(innerRes.body)
+                    }
+                    guard let bodyData = innerRes.body.data(using: .utf8) else {
+                        throw HubError.serverError("Invalid E2EE response body")
+                    }
+                    return try decoder.decode(T.self, from: bodyData)
+                }
+            }
+        }
+        return try await performPlain(req)
+    }
+
+    private func performPlain<T: Decodable>(_ req: URLRequest) async throws -> T {
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw HubError.serverError("No HTTP response")
@@ -217,11 +309,15 @@ final class HubClient {
             .replacingOccurrences(of: "https://", with: "wss://", options: .caseInsensitive)
             .replacingOccurrences(of: "http://", with: "ws://", options: .caseInsensitive)
         guard var comps = URLComponents(string: wsBase + "/ws") else { return }
-        comps.queryItems = [
+        var queryItems = [
             URLQueryItem(name: "token", value: token),
             URLQueryItem(name: "client", value: "mobile"),
             URLQueryItem(name: "name", value: clientName),
         ]
+        if symmetricKey != nil {
+            queryItems.append(URLQueryItem(name: "e2e", value: "1"))
+        }
+        comps.queryItems = queryItems
         guard let url = comps.url else { return }
 
         let task = session.webSocketTask(with: url)
@@ -280,6 +376,13 @@ final class HubClient {
     private func sendJSON(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8) else { return }
+        let msgType = payload["type"] as? String
+        if msgType != "ping", msgType != "pong", let box = encryptBox(text),
+           let envData = try? JSONSerialization.data(withJSONObject: ["type": "e2e", "v": 1, "box": box]),
+           let envText = String(data: envData, encoding: .utf8) {
+            webSocketTask?.send(.string(envText)) { _ in }
+            return
+        }
         webSocketTask?.send(.string(text)) { _ in }
     }
 
@@ -329,7 +432,13 @@ final class HubClient {
             case .success(let message):
                 if case .string(let text) = message,
                    let data = text.data(using: .utf8),
-                   let frame = try? self.decoder.decode(WSServerFrame.self, from: data) {
+                   var frame = try? self.decoder.decode(WSServerFrame.self, from: data) {
+                    if frame.type == "e2e", let box = frame.box,
+                       let plain = self.decryptBox(box),
+                       let plainData = plain.data(using: .utf8),
+                       let inner = try? self.decoder.decode(WSServerFrame.self, from: plainData) {
+                        frame = inner
+                    }
                     if frame.type == "ping" {
                         self.sendPong()
                     } else {

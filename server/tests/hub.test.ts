@@ -1,4 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { createWorktree, listGitBranches, listWorktrees, removeWorktree } from "../src/services/git";
+import { decodeE2eKey, decryptBox, encryptBox } from "../src/services/crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,10 +56,14 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
     );
     writeFileSync(join(convDir, "plan.md"), "# Plan\n- Step 1\n- Step 2\n");
 
+    const e2eKey = randomBytes(32).toString("base64url");
     const config: HubConfig = {
       host: "127.0.0.1",
       port: 0,
       token: "test-secret-token",
+      hubId: "test-hub-id",
+      hubSecret: "test-hub-secret",
+      e2eKey,
       dataDir: root,
       dbPath: join(root, "hub.sqlite"),
       claudeBin: "/nonexistent/claude",
@@ -301,6 +307,65 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
         };
       });
       expect(syncEvents.every((s) => s > 2)).toBe(true);
+
+      // 8. End-to-end encryption (/api/e2e + WS e2e envelope)
+      const keyBuf = decodeE2eKey(e2eKey);
+      const reqBox = encryptBox(
+        keyBuf,
+        JSON.stringify({ method: "GET", path: "/api/sessions" })
+      );
+      const e2eRes = await fetch(`${baseUrl}/api/e2e`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ v: 1, box: reqBox }),
+      });
+      expect(e2eRes.status).toBe(200);
+      const e2eJson = (await e2eRes.json()) as { v: number; box: string };
+      const innerRes = JSON.parse(decryptBox(keyBuf, e2eJson.box)) as {
+        status: number;
+        body: string;
+      };
+      expect(innerRes.status).toBe(200);
+      const innerSessions = JSON.parse(innerRes.body) as { sessions: SessionSummary[] };
+      expect(innerSessions.sessions.some((s) => s.id === "claude_test_1")).toBe(true);
+
+      const wsDecryptedSeqs: number[] = [];
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=${config.token}&e2e=1`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("WS e2e timeout"));
+        }, 3000);
+        ws.onmessage = (e) => {
+          const frame = JSON.parse(String(e.data)) as { type: string; box?: string };
+          if (frame.type === "hello") {
+            const subBox = encryptBox(
+              keyBuf,
+              JSON.stringify({ type: "subscribe", sessionId: "claude_test_1", afterSeq: 0 })
+            );
+            ws.send(JSON.stringify({ type: "e2e", v: 1, box: subBox }));
+          } else if (frame.type === "e2e" && frame.box) {
+            const inner = JSON.parse(decryptBox(keyBuf, frame.box)) as {
+              type: string;
+              event?: { seq: number };
+            };
+            if (inner.type === "event" && inner.event) {
+              wsDecryptedSeqs.push(inner.event.seq);
+              clearTimeout(timer);
+              ws.close();
+              resolve();
+            }
+          }
+        };
+        ws.onerror = (err) => {
+          clearTimeout(timer);
+          reject(err);
+        };
+      });
+      expect(wsDecryptedSeqs.length).toBeGreaterThan(0);
     } finally {
       server.stop(true);
       await hub.stop();
