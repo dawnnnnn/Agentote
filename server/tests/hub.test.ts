@@ -253,6 +253,53 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
       const execJson = (await execRes.json()) as { exitCode: number; stdout: string };
       expect(execJson.exitCode).toBe(0);
       expect(execJson.stdout.trim()).toBe("hi-from-mac-mini");
+
+      // 7. Read cursor sync (lastEventSeq / lastReadSeq) and WS sync
+      const markRes = await fetch(`${baseUrl}/api/sessions/claude_test_1/read`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ seq: 2 }),
+      });
+      expect(markRes.status).toBe(200);
+      const markJson = (await markRes.json()) as { session: SessionSummary };
+      expect(markJson.session.lastReadSeq).toBe(2);
+      expect((markJson.session.lastEventSeq ?? 0) >= 3).toBe(true);
+
+      const syncEvents: number[] = [];
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=${config.token}`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("WS sync timeout"));
+        }, 3000);
+        ws.onmessage = (e) => {
+          const frame = JSON.parse(String(e.data)) as {
+            type: string;
+            event?: { seq: number };
+          };
+          if (frame.type === "hello") {
+            ws.send(
+              JSON.stringify({
+                type: "sync",
+                cursors: { claude_test_1: 2 },
+              })
+            );
+          } else if (frame.type === "event" && frame.event) {
+            syncEvents.push(frame.event.seq);
+            clearTimeout(timer);
+            ws.close();
+            resolve();
+          }
+        };
+        ws.onerror = (err) => {
+          clearTimeout(timer);
+          reject(err);
+        };
+      });
+      expect(syncEvents.every((s) => s > 2)).toBe(true);
     } finally {
       server.stop(true);
       await hub.stop();

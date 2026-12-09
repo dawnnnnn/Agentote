@@ -271,6 +271,17 @@ export function Sidebar({
                   {s.status === "running" && (
                     <span className="status-dot" style={{ background: "var(--agy)" }} />
                   )}
+                  {s.status !== "running" &&
+                    s.status !== "waiting_approval" &&
+                    s.pendingApprovalCount === 0 &&
+                    s.id !== selectedSessionId &&
+                    (s.lastEventSeq ?? 0) > (s.lastReadSeq ?? 0) && (
+                      <span
+                        className="status-dot"
+                        title="Unread"
+                        style={{ background: "var(--accent, #3b82f6)" }}
+                      />
+                    )}
                   <span
                     style={{
                       fontSize: 11,
@@ -362,6 +373,17 @@ export function Sidebar({
                               style={{ background: "var(--agy)" }}
                             />
                           )}
+                          {s.status !== "running" &&
+                            s.status !== "waiting_approval" &&
+                            s.pendingApprovalCount === 0 &&
+                            s.id !== selectedSessionId &&
+                            (s.lastEventSeq ?? 0) > (s.lastReadSeq ?? 0) && (
+                              <span
+                                className="status-dot"
+                                title="Unread"
+                                style={{ background: "var(--accent, #3b82f6)" }}
+                              />
+                            )}
                           <span
                             style={{
                               fontSize: 11,

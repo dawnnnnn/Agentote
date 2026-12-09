@@ -23,6 +23,7 @@ interface WsClientData {
   clientType: "desktop" | "mobile";
   clientName: string;
   connectedAt: string;
+  lastPongAt: number;
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -97,6 +98,33 @@ export function createServer(
       ws.send(frame);
     }
   });
+
+  const heartbeatTimer = setInterval(() => {
+    const now = Date.now();
+    const pingFrame = JSON.stringify({
+      type: "ping",
+      timestamp: new Date(now).toISOString(),
+    });
+    for (const ws of sockets) {
+      if (now - ws.data.lastPongAt > 25_000) {
+        sockets.delete(ws);
+        try {
+          ws.close(4000, "Heartbeat timeout");
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      try {
+        ws.send(pingFrame);
+      } catch {
+        sockets.delete(ws);
+      }
+    }
+  }, 15_000);
+  if (typeof heartbeatTimer.unref === "function") {
+    heartbeatTimer.unref();
+  }
 
   const server = Bun.serve<WsClientData>({
     hostname: config.host,
@@ -187,6 +215,7 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             clientType,
             clientName,
             connectedAt: new Date().toISOString(),
+            lastPongAt: Date.now(),
           },
         });
         if (upgraded) return undefined;
@@ -324,6 +353,13 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
             return jsonResponse({ events: hub.getEvents(sessionId, afterSeq) });
           }
 
+          if (req.method === "POST" && subPath === "/read") {
+            const body = (await req.json().catch(() => ({}))) as { seq?: number };
+            const session = hub.markSessionRead(sessionId, body.seq);
+            if (!session) return jsonResponse({ error: "Not found" }, 404);
+            return jsonResponse({ session });
+          }
+
           if (req.method === "POST" && subPath === "/messages") {
             const body = (await req.json()) as { text?: string };
             if (!body.text?.trim()) {
@@ -440,13 +476,34 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
           return;
         }
         try {
+          ws.data.lastPongAt = Date.now();
           const msg = JSON.parse(String(raw)) as {
             type: string;
             sessionId?: string;
             afterSeq?: number;
+            seq?: number;
+            cursors?: Record<string, number>;
           };
+          if (msg.type === "pong") {
+            return;
+          }
           if (msg.type === "ping") {
             ws.send(JSON.stringify({ type: "pong", timestamp: new Date().toISOString() }));
+            return;
+          }
+          if (msg.type === "session.read" && msg.sessionId) {
+            hub.markSessionRead(msg.sessionId, msg.seq);
+            return;
+          }
+          if (msg.type === "sync" && msg.cursors && typeof msg.cursors === "object") {
+            for (const [sid, afterSeq] of Object.entries(msg.cursors)) {
+              if (!sid) continue;
+              ws.data.subscribedSessions.add(sid);
+              const missed = hub.getEvents(sid, Number(afterSeq) || 0);
+              for (const event of missed) {
+                ws.send(JSON.stringify({ type: "event", event }));
+              }
+            }
             return;
           }
           if (msg.type === "subscribe" && msg.sessionId) {

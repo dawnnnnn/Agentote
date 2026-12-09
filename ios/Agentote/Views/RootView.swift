@@ -88,6 +88,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background && store.appLockEnabled {
                 isUnlocked = false
+            } else if newPhase == .active {
+                Task { await store.handleSceneActive() }
             }
         }
     }

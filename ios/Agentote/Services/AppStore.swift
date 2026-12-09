@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import UIKit
 import UserNotifications
@@ -67,12 +68,18 @@ final class AppStore {
     var draftBySession: [String: String] = UserDefaults.standard.dictionary(forKey: "agentote.drafts") as? [String: String] ?? [:] {
         didSet { UserDefaults.standard.set(draftBySession, forKey: "agentote.drafts") }
     }
-    var lastSeqBySession: [String: Int] = [:]
+    var lastSeqBySession: [String: Int] = [:] {
+        didSet {
+            UserDefaults.standard.set(lastSeqBySession, forKey: "agentote.lastSeq.\(activeHostId)")
+        }
+    }
 
     var selectedSessionId: String?
 
     private var client: HubClient
     private var reconnectTask: Task<Void, Never>?
+    private let pathMonitor = NWPathMonitor()
+    private var lastNetworkSignature: String?
     private let liveActivityManager = LiveActivityManager()
     private let notificationCoordinator = ApprovalNotificationCoordinator()
 
@@ -106,12 +113,40 @@ final class AppStore {
             initialHosts = []
         }
         self.hosts = initialHosts
-        self.activeHostId = UserDefaults.standard.string(forKey: "agentote.activeHostId") ?? initialHosts.first?.id ?? ""
+        let initialHostId = UserDefaults.standard.string(forKey: "agentote.activeHostId") ?? initialHosts.first?.id ?? ""
+        self.activeHostId = initialHostId
+        self.lastSeqBySession = UserDefaults.standard.dictionary(forKey: "agentote.lastSeq.\(initialHostId)") as? [String: Int] ?? [:]
         self.client = HubClient(baseURLString: savedURL, token: savedToken)
         self.notificationCoordinator.configure { [weak self] sid, aid, decision in
             Task { @MainActor [weak self] in
                 await self?.respondApproval(sessionId: sid, approvalId: aid, decision: decision)
             }
+        }
+        startNetworkMonitor()
+    }
+
+    private func startNetworkMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let interfaces = path.availableInterfaces.map(\.name).joined(separator: ",")
+            let sig = "\(path.status == .satisfied):\(interfaces)"
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let changed = self.lastNetworkSignature != nil && self.lastNetworkSignature != sig
+                self.lastNetworkSignature = sig
+                if path.status == .satisfied && (changed || !self.isConnected) && !self.token.isEmpty {
+                    await self.reconnect()
+                }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "agentote.network.monitor"))
+    }
+
+    func handleSceneActive() async {
+        guard !token.isEmpty else { return }
+        if !isConnected {
+            await reconnect()
+        } else {
+            await refreshSessions()
         }
     }
 
@@ -246,7 +281,9 @@ final class AppStore {
             for ev in events {
                 apply(event: ev)
             }
-            client.subscribe(sessionId: sessionId, afterSeq: lastSeqBySession[sessionId] ?? 0)
+            let maxSeq = lastSeqBySession[sessionId] ?? 0
+            client.subscribe(sessionId: sessionId, afterSeq: maxSeq)
+            client.sendRead(sessionId: sessionId, seq: maxSeq > 0 ? maxSeq : nil)
         } catch {
             sessionLoadError[sessionId] = error.localizedDescription
             connectionError = error.localizedDescription
@@ -334,6 +371,9 @@ final class AppStore {
                         self.upsertSessionLocal(s)
                     } else if frame.type == "event", let ev = frame.event {
                         self.apply(event: ev)
+                        if ev.sessionId == self.selectedSessionId {
+                            self.client.sendRead(sessionId: ev.sessionId, seq: ev.seq)
+                        }
                     }
                 }
             },

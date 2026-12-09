@@ -11,7 +11,9 @@ import type {
 } from "../protocol/types";
 
 export interface AdapterCallbacks {
-  upsertSession(session: Omit<SessionSummary, "pendingApprovalCount">): SessionSummary;
+  upsertSession(
+    session: Omit<SessionSummary, "pendingApprovalCount" | "lastEventSeq" | "lastReadSeq">
+  ): SessionSummary;
   updateSession(
     sessionId: string,
     patch: Partial<{

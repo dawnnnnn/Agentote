@@ -135,6 +135,13 @@ export class HubApi {
     return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/events?afterSeq=${afterSeq}`);
   }
 
+  markRead(sessionId: string, seq?: number): Promise<{ session: SessionSummary }> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/read`, {
+      method: "POST",
+      body: JSON.stringify(seq !== undefined ? { seq } : {}),
+    });
+  }
+
   createSession(body: {
     agent: string;
     cwd: string;

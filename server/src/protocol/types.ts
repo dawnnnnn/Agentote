@@ -22,6 +22,8 @@ export interface SessionSummary {
   lastMessagePreview?: string;
   pendingApprovalCount: number;
   changedFilesCount: number;
+  lastEventSeq?: number;
+  lastReadSeq?: number;
   createdAt: string;
   updatedAt: string;
 }

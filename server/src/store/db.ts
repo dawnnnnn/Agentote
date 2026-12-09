@@ -20,6 +20,8 @@ interface SessionRow {
   read_only: number;
   last_message_preview: string | null;
   changed_files_count: number;
+  last_event_seq: number;
+  last_read_seq: number;
   created_at: string;
   updated_at: string;
 }
@@ -67,6 +69,8 @@ export class HubStore {
         read_only INTEGER NOT NULL DEFAULT 0,
         last_message_preview TEXT,
         changed_files_count INTEGER NOT NULL DEFAULT 0,
+        last_event_seq INTEGER NOT NULL DEFAULT 0,
+        last_read_seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -99,9 +103,29 @@ export class HubStore {
 
       CREATE INDEX IF NOT EXISTS idx_approvals_session_status ON approvals(session_id, status);
     `);
+
+    const cols = this.db
+      .query<{ name: string }, []>("PRAGMA table_info(sessions)")
+      .all()
+      .map((c) => c.name);
+    if (!cols.includes("last_event_seq")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN last_event_seq INTEGER NOT NULL DEFAULT 0;");
+      this.db.exec(`
+        UPDATE sessions
+        SET last_event_seq = COALESCE(
+          (SELECT MAX(seq) FROM events WHERE events.session_id = sessions.id),
+          0
+        )
+      `);
+    }
+    if (!cols.includes("last_read_seq")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0;");
+    }
   }
 
-  upsertSession(session: Omit<SessionSummary, "pendingApprovalCount">): SessionSummary {
+  upsertSession(
+    session: Omit<SessionSummary, "pendingApprovalCount" | "lastEventSeq" | "lastReadSeq">
+  ): SessionSummary {
     const existingByExt = session.externalId
       ? this.db
           .query<{ id: string }, [string, string]>(
@@ -218,10 +242,23 @@ export class HubStore {
     const seq = Number(result.lastInsertRowid);
 
     this.db
-      .prepare("UPDATE sessions SET updated_at = ? WHERE id = ?")
-      .run(timestamp, sessionId);
+      .prepare("UPDATE sessions SET updated_at = ?, last_event_seq = ? WHERE id = ?")
+      .run(timestamp, seq, sessionId);
 
     return { seq, sessionId, type, timestamp, payload };
+  }
+
+  markSessionRead(sessionId: string, seq?: number): SessionSummary | null {
+    const existing = this.getSession(sessionId);
+    if (!existing) return null;
+    const targetSeq = Math.max(
+      existing.lastReadSeq ?? 0,
+      seq ?? existing.lastEventSeq ?? 0
+    );
+    this.db
+      .prepare("UPDATE sessions SET last_read_seq = MAX(last_read_seq, ?) WHERE id = ?")
+      .run(targetSeq, sessionId);
+    return this.getSession(sessionId);
   }
 
   getEvents(sessionId: string, afterSeq = 0, limit = 500): HubEvent[] {
@@ -325,6 +362,8 @@ export class HubStore {
       lastMessagePreview: row.last_message_preview ?? undefined,
       pendingApprovalCount: pendingCountRow?.count ?? 0,
       changedFilesCount: row.changed_files_count,
+      lastEventSeq: row.last_event_seq ?? 0,
+      lastReadSeq: row.last_read_seq ?? 0,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };

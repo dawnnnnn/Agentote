@@ -77,8 +77,14 @@ struct SessionSummary: Codable, Identifiable, Hashable {
     let lastMessagePreview: String?
     let pendingApprovalCount: Int
     let changedFilesCount: Int
+    let lastEventSeq: Int?
+    let lastReadSeq: Int?
     let createdAt: String
     let updatedAt: String
+
+    var hasUnread: Bool {
+        (lastEventSeq ?? 0) > (lastReadSeq ?? 0)
+    }
 
     var workspaceName: String {
         URL(fileURLWithPath: cwd).lastPathComponent

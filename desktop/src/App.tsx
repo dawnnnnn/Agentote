@@ -41,6 +41,10 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const selectedSessionIdRef = useRef<string | null>(null);
+  selectedSessionIdRef.current = selectedSessionId;
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
   const [cwd, setCwd] = useState("");
   const [timelines, setTimelines] = useState<Record<string, TimelineEntry[]>>({});
   const [approvals, setApprovals] = useState<Record<string, ApprovalRequest[]>>({});
@@ -352,6 +356,10 @@ export function App() {
       setCwd(wRes.workspaces[0]?.path || info.homeDir);
       setIsConnected(true);
 
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       wsRef.current?.close();
       const wsBase = target.baseUrl
         .replace(/^https:\/\//i, "wss://")
@@ -360,6 +368,19 @@ export function App() {
         `${wsBase}/ws?token=${encodeURIComponent(tok)}&client=desktop`
       );
       wsRef.current = ws;
+      ws.onopen = () => {
+        reconnectAttemptRef.current = 0;
+        const activeSid = selectedSessionIdRef.current;
+        if (activeSid) {
+          ws.send(
+            JSON.stringify({
+              type: "subscribe",
+              sessionId: activeSid,
+              afterSeq: lastSeqRef.current[activeSid] || 0,
+            })
+          );
+        }
+      };
       ws.onmessage = (msg) => {
         try {
           const frame = JSON.parse(String(msg.data)) as {
@@ -368,6 +389,10 @@ export function App() {
             event?: HubEvent;
             mobileClients?: ConnectedMobileClient[];
           };
+          if (frame.type === "ping") {
+            ws.send(JSON.stringify({ type: "pong" }));
+            return;
+          }
           if (
             (frame.type === "hello" || frame.type === "clients.updated") &&
             Array.isArray(frame.mobileClients)
@@ -382,14 +407,33 @@ export function App() {
             });
           } else if (frame.type === "event" && frame.event) {
             applyEvent(frame.event);
+            if (
+              frame.event.sessionId === selectedSessionIdRef.current &&
+              document.visibilityState === "visible"
+            ) {
+              ws.send(
+                JSON.stringify({
+                  type: "session.read",
+                  sessionId: frame.event.sessionId,
+                  seq: frame.event.seq,
+                })
+              );
+            }
           }
         } catch {
           // ignore
         }
       };
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
         setIsConnected(false);
         setMobileClients([]);
+        const delay = Math.min(15000, 1500 * Math.pow(2, reconnectAttemptRef.current));
+        reconnectAttemptRef.current += 1;
+        reconnectTimerRef.current = window.setTimeout(() => {
+          reconnectTimerRef.current = null;
+          void connectHub();
+        }, delay);
       };
     } catch {
       setIsConnected(false);
@@ -419,7 +463,21 @@ export function App() {
       didBootstrapRef.current = true;
       void bootstrap();
     }
+    const onOnlineOrFocus = () => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED) {
+        reconnectAttemptRef.current = 0;
+        void connectHub();
+      }
+    };
+    window.addEventListener("online", onOnlineOrFocus);
+    window.addEventListener("focus", onOnlineOrFocus);
     return () => {
+      window.removeEventListener("online", onOnlineOrFocus);
+      window.removeEventListener("focus", onOnlineOrFocus);
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
       wsRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -430,13 +488,25 @@ export function App() {
     const afterSeq = lastSeqRef.current[sessionId] || 0;
     const { events } = await api.events(sessionId, afterSeq);
     for (const ev of events) applyEvent(ev);
-    wsRef.current?.send(
-      JSON.stringify({
-        type: "subscribe",
-        sessionId,
-        afterSeq: lastSeqRef.current[sessionId] || 0,
-      })
-    );
+    const maxSeq = lastSeqRef.current[sessionId] || 0;
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: "subscribe",
+          sessionId,
+          afterSeq: maxSeq,
+        })
+      );
+      wsRef.current.send(
+        JSON.stringify({
+          type: "session.read",
+          sessionId,
+          seq: maxSeq || undefined,
+        })
+      );
+    } else {
+      void api.markRead(sessionId, maxSeq || undefined).catch(() => {});
+    }
   };
 
   const selectedSession = sessions.find((s) => s.id === selectedSessionId) || null;

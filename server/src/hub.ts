@@ -159,6 +159,14 @@ export class AgentHub {
     return this.store.getEvents(sessionId, afterSeq);
   }
 
+  markSessionRead(sessionId: string, seq?: number): SessionSummary | null {
+    const updated = this.store.markSessionRead(sessionId, seq);
+    if (updated) {
+      this.broadcastSession(updated);
+    }
+    return updated;
+  }
+
   async createSession(input: CreateSessionInput): Promise<SessionSummary> {
     const adapter = this.adapters.get(input.agent);
     if (!adapter) {

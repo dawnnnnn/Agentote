@@ -460,6 +460,10 @@ private struct SidebarSessionRow: View {
                     Circle()
                         .fill(DeckTheme.danger)
                         .frame(width: 7, height: 7)
+                } else if session.hasUnread && !isSelected {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
                 }
 
                 let time = relativeTimeLabel(session.updatedAt)

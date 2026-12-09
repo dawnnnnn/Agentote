@@ -141,6 +141,16 @@ final class HubClient {
         )
     }
 
+    func markSessionRead(sessionId: String, seq: Int?) async throws -> SessionSummary {
+        let encodedId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let payload: [String: Int] = seq.map { ["seq": $0] } ?? [:]
+        let body = try encoder.encode(payload)
+        let res: CreateSessionResponse = try await perform(
+            try makeRequest("/api/sessions/\(encodedId)/read", method: "POST", body: body)
+        )
+        return res.session
+    }
+
     func respondApproval(sessionId: String, approvalId: String, decision: ApprovalDecision) async throws {
         let sId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
         let aId = approvalId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? approvalId
@@ -215,6 +225,25 @@ final class HubClient {
             "sessionId": sessionId,
             "afterSeq": afterSeq,
         ]
+        sendJSON(payload)
+    }
+
+    func sendRead(sessionId: String, seq: Int?) {
+        var payload: [String: Any] = [
+            "type": "session.read",
+            "sessionId": sessionId,
+        ]
+        if let seq, seq > 0 {
+            payload["seq"] = seq
+        }
+        sendJSON(payload)
+    }
+
+    func sendPong() {
+        sendJSON(["type": "pong"])
+    }
+
+    private func sendJSON(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8) else { return }
         webSocketTask?.send(.string(text)) { _ in }
@@ -248,7 +277,7 @@ final class HubClient {
         pingTask?.cancel()
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(25))
+                try? await Task.sleep(for: .seconds(15))
                 guard !Task.isCancelled, self?.webSocketTask === task else { break }
                 task.send(.string("{\"type\":\"ping\"}")) { _ in }
             }
@@ -267,7 +296,11 @@ final class HubClient {
                 if case .string(let text) = message,
                    let data = text.data(using: .utf8),
                    let frame = try? self.decoder.decode(WSServerFrame.self, from: data) {
-                    onFrame(frame)
+                    if frame.type == "ping" {
+                        self.sendPong()
+                    } else {
+                        onFrame(frame)
+                    }
                 }
                 self.receiveLoop(task: task, onFrame: onFrame, onDisconnect: onDisconnect)
             case .failure:
