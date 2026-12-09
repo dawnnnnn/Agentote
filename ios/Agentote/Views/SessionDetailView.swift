@@ -229,6 +229,7 @@ struct SessionDetailView: View {
                     .overlay(DeckTheme.surface.opacity(0.75))
                     .ignoresSafeArea(edges: .top)
             }
+            .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
 
             if entries.isEmpty && store.loadingSessionIds.contains(session.id) {
                 VStack(spacing: 12) {
@@ -292,6 +293,11 @@ struct SessionDetailView: View {
                             }
                             .padding(16)
                         }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        dismissKeyboard()
                     }
                     .onChange(of: entries.count) { _, _ in
                         if let lastId = entries.last?.id {

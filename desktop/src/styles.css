@@ -1178,13 +1178,13 @@ body,
   flex-direction: column;
   gap: 2px;
   background: var(--bg-surface-container-highest);
-  border: 1px solid var(--border-subtle);
+  border: none;
   box-shadow: none;
 }
 
 :root[data-theme="light"] .flat-dropdown-menu {
   background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+  border: none;
 }
 
 .flat-dropdown-menu.is-down {
