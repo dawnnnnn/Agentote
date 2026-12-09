@@ -173,6 +173,15 @@ final class HubClient {
         return res.diff
     }
 
+    func cleanupWorktree(sessionId: String, deleteBranch: Bool) async throws -> SessionSummary {
+        let sId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let body = try encoder.encode(["deleteBranch": deleteBranch])
+        let res: CreateSessionResponse = try await perform(
+            try makeRequest("/api/sessions/\(sId)/worktree/cleanup", method: "POST", body: body)
+        )
+        return res.session
+    }
+
     func fetchArtifacts(sessionId: String) async throws -> [ArtifactItem] {
         let sId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
         let res: ArtifactsResponse = try await perform(try makeRequest("/api/sessions/\(sId)/artifacts"))

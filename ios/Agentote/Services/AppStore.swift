@@ -341,6 +341,21 @@ final class AppStore {
         try await client.fetchDiff(sessionId: sessionId)
     }
 
+    func cleanupWorktree(sessionId: String, deleteBranch: Bool) async throws {
+        let updated = try await client.cleanupWorktree(sessionId: sessionId, deleteBranch: deleteBranch)
+        upsertSessionLocal(updated)
+    }
+
+    func hasActiveSessionConflict(cwd: String) -> Bool {
+        let trimmed = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return sessions.contains {
+            $0.status == .running &&
+            $0.worktreePath == nil &&
+            ($0.cwd == trimmed || $0.repoRoot == trimmed)
+        }
+    }
+
     func fetchArtifacts(sessionId: String) async throws -> [ArtifactItem] {
         try await client.fetchArtifacts(sessionId: sessionId)
     }

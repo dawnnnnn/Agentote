@@ -339,6 +339,23 @@ struct HomeNewSessionView: View {
                     }
                 }
 
+                if store.hasActiveSessionConflict(cwd: cwd) && !worktree {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(DeckTheme.attention)
+                        Text(store.l("当前目录已有运行中会话，建议开启 Worktree 隔离", "Active session in this folder; enable Worktree to isolate"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(store.l("开启", "Enable")) {
+                            worktree = true
+                        }
+                        .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 4)
+                }
+
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.caption)

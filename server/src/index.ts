@@ -318,6 +318,20 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
           return jsonResponse({ workspaces: hub.listWorkspaces() });
         }
 
+        // GET /api/git/branches?cwd=...
+        if (req.method === "GET" && url.pathname === "/api/git/branches") {
+          const cwd = url.searchParams.get("cwd") || "";
+          const branches = cwd ? await hub.getBranches(cwd) : [];
+          return jsonResponse({ branches });
+        }
+
+        // GET /api/git/worktrees?cwd=...
+        if (req.method === "GET" && url.pathname === "/api/git/worktrees") {
+          const cwd = url.searchParams.get("cwd") || "";
+          const worktrees = cwd ? await hub.getWorktrees(cwd) : [];
+          return jsonResponse({ worktrees });
+        }
+
         // GET /api/sessions
         if (req.method === "GET" && url.pathname === "/api/sessions") {
           return jsonResponse({
@@ -377,6 +391,12 @@ code{display:block;background:#0b0c10;padding:10px;border-radius:10px;font-size:
           if (req.method === "GET" && subPath === "/diff") {
             const diff = await hub.getDiff(sessionId);
             return jsonResponse({ diff });
+          }
+
+          if (req.method === "POST" && subPath === "/worktree/cleanup") {
+            const body = (await req.json().catch(() => ({}))) as { deleteBranch?: boolean };
+            const session = await hub.cleanupWorktree(sessionId, Boolean(body.deleteBranch));
+            return jsonResponse({ session });
           }
 
           if (req.method === "GET" && subPath === "/artifacts") {

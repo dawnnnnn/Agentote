@@ -147,11 +147,24 @@ export class HubApi {
     cwd: string;
     prompt?: string;
     model?: string;
+    worktree?: boolean;
+    baseBranch?: string;
     permissionMode?: string;
   }): Promise<{ session: SessionSummary }> {
     return this.req("/api/sessions", {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  branches(cwd: string): Promise<{ branches: string[] }> {
+    return this.req(`/api/git/branches?cwd=${encodeURIComponent(cwd)}`);
+  }
+
+  cleanupWorktree(sessionId: string, deleteBranch = false): Promise<{ session: SessionSummary }> {
+    return this.req(`/api/sessions/${encodeURIComponent(sessionId)}/worktree/cleanup`, {
+      method: "POST",
+      body: JSON.stringify({ deleteBranch }),
     });
   }
 

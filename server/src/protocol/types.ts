@@ -22,6 +22,9 @@ export interface SessionSummary {
   lastMessagePreview?: string;
   pendingApprovalCount: number;
   changedFilesCount: number;
+  repoRoot?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
   lastEventSeq?: number;
   lastReadSeq?: number;
   createdAt: string;
@@ -46,6 +49,7 @@ export interface CreateSessionInput {
   model?: string;
   prompt?: string;
   worktree?: boolean;
+  baseBranch?: string;
   permissionMode?: "default" | "acceptEdits" | "plan" | "auto";
 }
 

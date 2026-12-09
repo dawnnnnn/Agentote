@@ -4,12 +4,14 @@ import { renderMarkdownWithMermaid } from "../mermaid";
 import {
   FileCode2,
   Folder,
+  GitBranch,
   Maximize2,
   Minimize2,
   MoreHorizontal,
   RefreshCw,
   Sparkles,
   Terminal,
+  Trash2,
   X,
 } from "lucide-react";
 import type { HubApi } from "../api";
@@ -155,6 +157,55 @@ function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary })
   const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [cleaning, setCleaning] = useState(false);
+
+  const handleCleanupWorktree = async (deleteBranch: boolean) => {
+    setCleaning(true);
+    try {
+      await api.cleanupWorktree(session.id, deleteBranch);
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const worktreeBanner = session.worktreePath ? (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "8px 12px",
+        borderBottom: "1px solid var(--border)",
+        background: "color-mix(in srgb, var(--accent) 8%, transparent)",
+        fontSize: 12,
+      }}
+    >
+      <GitBranch size={13} style={{ color: "var(--accent)", flexShrink: 0 }} />
+      <span className="truncate" style={{ flex: 1, color: "var(--text-primary)" }}>
+        {session.worktreeBranch || session.branch || "worktree"}
+      </span>
+      <button
+        type="button"
+        className="btn"
+        disabled={cleaning}
+        onClick={() => void handleCleanupWorktree(false)}
+        title="移除 Worktree 目录，保留分支供后续提交 PR"
+        style={{ padding: "3px 8px", fontSize: 11 }}
+      >
+        <Trash2 size={11} /> 清理目录
+      </button>
+      <button
+        type="button"
+        className="btn"
+        disabled={cleaning}
+        onClick={() => void handleCleanupWorktree(true)}
+        title="移除 Worktree 目录并删除临时分支"
+        style={{ padding: "3px 8px", fontSize: 11, color: "var(--danger)" }}
+      >
+        清理并删分支
+      </button>
+    </div>
+  ) : null;
 
   const reload = async () => {
     setLoading(true);
@@ -178,11 +229,14 @@ function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary })
 
   if (!diff || diff.files.length === 0) {
     return (
-      <div style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)", fontSize: 13 }}>
-        <div>当前工作区暂无未提交变更</div>
-        <button className="btn" style={{ marginTop: 12 }} onClick={() => void reload()}>
-          <RefreshCw size={12} /> 刷新
-        </button>
+      <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+        {worktreeBanner}
+        <div style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)", fontSize: 13 }}>
+          <div>当前工作区暂无未提交变更</div>
+          <button className="btn" style={{ marginTop: 12 }} onClick={() => void reload()}>
+            <RefreshCw size={12} /> 刷新
+          </button>
+        </div>
       </div>
     );
   }
@@ -192,7 +246,9 @@ function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary })
     : diff.files;
 
   return (
-    <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {worktreeBanner}
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
       {/* Left: Syntax-highlighted Diff Cards */}
       <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
         {visibleFiles.map((file) => (
@@ -285,6 +341,7 @@ function DiffSubView({ api, session }: { api: HubApi; session: SessionSummary })
           );
         })}
       </div>
+    </div>
     </div>
   );
 }

@@ -19,7 +19,15 @@ import type { AdapterCallbacks, AgentAdapter } from "./adapters/base";
 import { ClaudeCodeAdapter } from "./adapters/claude";
 import { CodexAdapter } from "./adapters/codex";
 import { AntigravityAdapter } from "./adapters/antigravity";
-import { getWorkspaceDiff } from "./services/git";
+import {
+  createWorktree,
+  getGitRepoRoot,
+  getWorkspaceDiff,
+  listGitBranches,
+  listWorktrees,
+  removeWorktree,
+  type WorktreeInfo,
+} from "./services/git";
 import { browseWorkspace, runQuickCommand, type FileBrowserResult, type QuickExecResult } from "./services/files";
 import { Notifier } from "./services/notifier";
 
@@ -172,7 +180,70 @@ export class AgentHub {
     if (!adapter) {
       throw new Error(`Unsupported agent kind: ${input.agent}`);
     }
-    return adapter.createSession(input);
+
+    if (input.worktree) {
+      const wt = await createWorktree(
+        input.cwd,
+        input.title || input.prompt,
+        input.baseBranch
+      );
+      const session = await adapter.createSession({
+        ...input,
+        cwd: wt.worktreePath,
+        worktree: false,
+      });
+      const updated = this.store.updateSessionFields(session.id, {
+        repoRoot: wt.repoRoot,
+        worktreePath: wt.worktreePath,
+        worktreeBranch: wt.branch,
+        branch: wt.branch,
+      });
+      if (updated) {
+        this.broadcastSession(updated);
+        return updated;
+      }
+      return session;
+    }
+
+    const repoRoot = await getGitRepoRoot(input.cwd);
+    const session = await adapter.createSession(input);
+    if (repoRoot && !session.repoRoot) {
+      const updated = this.store.updateSessionFields(session.id, { repoRoot });
+      if (updated) {
+        this.broadcastSession(updated);
+        return updated;
+      }
+    }
+    return session;
+  }
+
+  async cleanupWorktree(sessionId: string, deleteBranch = false): Promise<SessionSummary> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    if (!session.worktreePath) {
+      throw new Error("Session does not have an active worktree");
+    }
+    const repoRoot = session.repoRoot || session.cwd;
+    await removeWorktree(
+      repoRoot,
+      session.worktreePath,
+      session.worktreeBranch,
+      deleteBranch
+    );
+    const updated = this.store.clearSessionWorktree(sessionId, deleteBranch);
+    if (updated) {
+      this.broadcastSession(updated);
+      return updated;
+    }
+    return session;
+  }
+
+  async getBranches(cwd: string): Promise<string[]> {
+    return listGitBranches(cwd);
+  }
+
+  async getWorktrees(cwd: string): Promise<WorktreeInfo[]> {
+    return listWorktrees(cwd);
   }
 
   async sendMessage(sessionId: string, text: string): Promise<void> {

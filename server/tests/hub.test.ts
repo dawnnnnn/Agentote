@@ -1,3 +1,4 @@
+import { createWorktree, listGitBranches, listWorktrees, removeWorktree } from "../src/services/git";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -304,5 +305,30 @@ describe("AgentHub REST, WebSocket replay, approval, and Antigravity sync", () =
       server.stop(true);
       await hub.stop();
     }
+  });
+
+  test("creates, lists, and cleans up isolated git worktree", async () => {
+    const repoDir = makeTempDir();
+    const run = (args: string[]) =>
+      Bun.spawnSync(["git", ...args], { cwd: repoDir, stdout: "pipe", stderr: "pipe" });
+
+    expect(run(["init"]).exitCode).toBe(0);
+    expect(run(["config", "user.email", "test@agentote.local"]).exitCode).toBe(0);
+    expect(run(["config", "user.name", "Agentote Test"]).exitCode).toBe(0);
+    writeFileSync(join(repoDir, "README.md"), "# test\n");
+    expect(run(["add", "."]).exitCode).toBe(0);
+    expect(run(["commit", "-m", "init"]).exitCode).toBe(0);
+
+    const wt = await createWorktree(repoDir, "fix auth bug");
+    expect(wt.branch.startsWith("agentote/fix-auth-bug-")).toBe(true);
+    const list = await listWorktrees(repoDir);
+    expect(list.some((w) => w.branch === wt.branch)).toBe(true);
+
+    const branchesBefore = await listGitBranches(repoDir);
+    expect(branchesBefore).toContain(wt.branch);
+
+    await removeWorktree(wt.repoRoot, wt.worktreePath, wt.branch, true);
+    const branchesAfter = await listGitBranches(repoDir);
+    expect(branchesAfter).not.toContain(wt.branch);
   });
 });

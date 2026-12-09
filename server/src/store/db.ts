@@ -20,6 +20,9 @@ interface SessionRow {
   read_only: number;
   last_message_preview: string | null;
   changed_files_count: number;
+  repo_root: string | null;
+  worktree_path: string | null;
+  worktree_branch: string | null;
   last_event_seq: number;
   last_read_seq: number;
   created_at: string;
@@ -69,6 +72,9 @@ export class HubStore {
         read_only INTEGER NOT NULL DEFAULT 0,
         last_message_preview TEXT,
         changed_files_count INTEGER NOT NULL DEFAULT 0,
+        repo_root TEXT,
+        worktree_path TEXT,
+        worktree_branch TEXT,
         last_event_seq INTEGER NOT NULL DEFAULT 0,
         last_read_seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
@@ -121,6 +127,15 @@ export class HubStore {
     if (!cols.includes("last_read_seq")) {
       this.db.exec("ALTER TABLE sessions ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0;");
     }
+    if (!cols.includes("repo_root")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN repo_root TEXT;");
+    }
+    if (!cols.includes("worktree_path")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN worktree_path TEXT;");
+    }
+    if (!cols.includes("worktree_branch")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN worktree_branch TEXT;");
+    }
   }
 
   upsertSession(
@@ -138,10 +153,12 @@ export class HubStore {
     const stmt = this.db.prepare(`
       INSERT INTO sessions (
         id, external_id, agent, title, cwd, branch, model, status,
-        read_only, last_message_preview, changed_files_count, created_at, updated_at
+        read_only, last_message_preview, changed_files_count,
+        repo_root, worktree_path, worktree_branch, created_at, updated_at
       ) VALUES (
         $id, $externalId, $agent, $title, $cwd, $branch, $model, $status,
-        $readOnly, $lastMessagePreview, $changedFilesCount, $createdAt, $updatedAt
+        $readOnly, $lastMessagePreview, $changedFilesCount,
+        $repoRoot, $worktreePath, $worktreeBranch, $createdAt, $updatedAt
       )
       ON CONFLICT(id) DO UPDATE SET
         external_id = excluded.external_id,
@@ -153,6 +170,9 @@ export class HubStore {
         read_only = excluded.read_only,
         last_message_preview = COALESCE(excluded.last_message_preview, sessions.last_message_preview),
         changed_files_count = excluded.changed_files_count,
+        repo_root = COALESCE(excluded.repo_root, sessions.repo_root),
+        worktree_path = COALESCE(excluded.worktree_path, sessions.worktree_path),
+        worktree_branch = COALESCE(excluded.worktree_branch, sessions.worktree_branch),
         updated_at = excluded.updated_at
     `);
 
@@ -168,11 +188,25 @@ export class HubStore {
       $readOnly: session.readOnly ? 1 : 0,
       $lastMessagePreview: session.lastMessagePreview ?? null,
       $changedFilesCount: session.changedFilesCount,
+      $repoRoot: session.repoRoot ?? null,
+      $worktreePath: session.worktreePath ?? null,
+      $worktreeBranch: session.worktreeBranch ?? null,
       $createdAt: session.createdAt,
       $updatedAt: session.updatedAt,
     });
 
     return this.getSession(targetId)!;
+  }
+
+  clearSessionWorktree(id: string, clearBranch = false): SessionSummary | null {
+    this.db
+      .prepare(
+        clearBranch
+          ? "UPDATE sessions SET worktree_path = NULL, worktree_branch = NULL WHERE id = ?"
+          : "UPDATE sessions SET worktree_path = NULL WHERE id = ?"
+      )
+      .run(id);
+    return this.getSession(id);
   }
 
   updateSessionFields(
@@ -185,6 +219,9 @@ export class HubStore {
       status: SessionStatus;
       lastMessagePreview: string;
       changedFilesCount: number;
+      repoRoot: string;
+      worktreePath: string;
+      worktreeBranch: string;
     }>
   ): SessionSummary | null {
     const existing = this.getSession(id);
@@ -199,6 +236,9 @@ export class HubStore {
       status: patch.status ?? existing.status,
       lastMessagePreview: patch.lastMessagePreview ?? existing.lastMessagePreview,
       changedFilesCount: patch.changedFilesCount ?? existing.changedFilesCount,
+      repoRoot: patch.repoRoot ?? existing.repoRoot,
+      worktreePath: patch.worktreePath ?? existing.worktreePath,
+      worktreeBranch: patch.worktreeBranch ?? existing.worktreeBranch,
       updatedAt: new Date().toISOString(),
     });
   }
@@ -362,6 +402,9 @@ export class HubStore {
       lastMessagePreview: row.last_message_preview ?? undefined,
       pendingApprovalCount: pendingCountRow?.count ?? 0,
       changedFilesCount: row.changed_files_count,
+      repoRoot: row.repo_root ?? undefined,
+      worktreePath: row.worktree_path ?? undefined,
+      worktreeBranch: row.worktree_branch ?? undefined,
       lastEventSeq: row.last_event_seq ?? 0,
       lastReadSeq: row.last_read_seq ?? 0,
       createdAt: row.created_at,

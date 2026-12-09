@@ -262,6 +262,9 @@ export function Sidebar({
                     {projName && (
                       <div className="truncate" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
                         {projName}
+                        {s.worktreePath && (s.worktreeBranch || s.branch)
+                          ? ` · ⎇ ${s.worktreeBranch || s.branch}`
+                          : ""}
                       </div>
                     )}
                   </div>

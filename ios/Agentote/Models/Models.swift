@@ -77,6 +77,9 @@ struct SessionSummary: Codable, Identifiable, Hashable {
     let lastMessagePreview: String?
     let pendingApprovalCount: Int
     let changedFilesCount: Int
+    let repoRoot: String?
+    let worktreePath: String?
+    let worktreeBranch: String?
     let lastEventSeq: Int?
     let lastReadSeq: Int?
     let createdAt: String

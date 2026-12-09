@@ -1,9 +1,14 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import type { GitFileDiff, WorkspaceDiff } from "../protocol/types";
 
-async function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
+async function runGit(
+  cwd: string,
+  args: string[]
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   if (!cwd || !existsSync(cwd)) {
-    return { ok: false, stdout: "" };
+    return { ok: false, stdout: "", stderr: "Directory does not exist" };
   }
   try {
     const proc = Bun.spawn(["git", ...args], {
@@ -11,11 +16,116 @@ async function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdou
       stdout: "pipe",
       stderr: "pipe",
     });
-    const stdout = await new Response(proc.stdout).text();
-    const exitCode = await proc.exited;
-    return { ok: exitCode === 0, stdout };
-  } catch {
-    return { ok: false, stdout: "" };
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { ok: exitCode === 0, stdout, stderr };
+  } catch (err) {
+    return { ok: false, stdout: "", stderr: String(err) };
+  }
+}
+
+export async function getGitRepoRoot(cwd: string): Promise<string | undefined> {
+  const res = await runGit(cwd, ["rev-parse", "--show-toplevel"]);
+  const root = res.stdout.trim();
+  return res.ok && root ? root : undefined;
+}
+
+export async function listGitBranches(cwd: string): Promise<string[]> {
+  const res = await runGit(cwd, ["branch", "--format=%(refname:short)"]);
+  if (!res.ok) return [];
+  return res.stdout
+    .split("\n")
+    .map((b) => b.trim())
+    .filter(Boolean);
+}
+
+export interface WorktreeInfo {
+  path: string;
+  branch?: string;
+  head?: string;
+}
+
+export async function listWorktrees(cwd: string): Promise<WorktreeInfo[]> {
+  const res = await runGit(cwd, ["worktree", "list", "--porcelain"]);
+  if (!res.ok) return [];
+  const items: WorktreeInfo[] = [];
+  let current: WorktreeInfo | null = null;
+  for (const rawLine of res.stdout.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (current) {
+        items.push(current);
+        current = null;
+      }
+      continue;
+    }
+    if (line.startsWith("worktree ")) {
+      current = { path: line.slice("worktree ".length).trim() };
+    } else if (current && line.startsWith("HEAD ")) {
+      current.head = line.slice("HEAD ".length).trim();
+    } else if (current && line.startsWith("branch ")) {
+      current.branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
+    }
+  }
+  if (current) items.push(current);
+  return items;
+}
+
+function sanitizeSlug(raw?: string): string {
+  const cleaned = (raw || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 28);
+  return cleaned || "task";
+}
+
+export async function createWorktree(
+  cwd: string,
+  slugHint?: string,
+  baseBranch?: string
+): Promise<{ repoRoot: string; worktreePath: string; branch: string }> {
+  const repoRoot = await getGitRepoRoot(cwd);
+  if (!repoRoot) {
+    throw new Error(`Not a git repository: ${cwd}`);
+  }
+  const shortId = Math.random().toString(36).slice(2, 7);
+  const slug = sanitizeSlug(slugHint);
+  const branch = `agentote/${slug}-${shortId}`;
+  const worktreesDir = join(homedir(), ".agentote", "worktrees");
+  mkdirSync(worktreesDir, { recursive: true });
+  const repoName = sanitizeSlug(basename(repoRoot));
+  const worktreePath = join(worktreesDir, `${repoName}-${slug}-${shortId}`);
+
+  const args = ["worktree", "add", "-b", branch, worktreePath];
+  if (baseBranch?.trim()) {
+    args.push(baseBranch.trim());
+  }
+  const res = await runGit(repoRoot, args);
+  if (!res.ok) {
+    throw new Error(res.stderr.trim() || `git worktree add failed in ${repoRoot}`);
+  }
+  return { repoRoot, worktreePath, branch };
+}
+
+export async function removeWorktree(
+  repoRoot: string,
+  worktreePath: string,
+  branch?: string,
+  deleteBranch = false
+): Promise<void> {
+  if (existsSync(worktreePath)) {
+    const res = await runGit(repoRoot, ["worktree", "remove", "--force", worktreePath]);
+    if (!res.ok) {
+      throw new Error(res.stderr.trim() || `git worktree remove failed for ${worktreePath}`);
+    }
+  }
+  await runGit(repoRoot, ["worktree", "prune"]);
+  if (deleteBranch && branch) {
+    await runGit(repoRoot, ["branch", "-D", branch]);
   }
 }
 

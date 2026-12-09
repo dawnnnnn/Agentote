@@ -8,6 +8,11 @@ struct DiffSheetView: View {
     @State private var diff: WorkspaceDiff?
     @State private var selectedFile: String?
     @State private var errorMessage: String?
+    @State private var isCleaning = false
+
+    private var session: SessionSummary? {
+        store.sessions.first { $0.id == sessionId }
+    }
 
     var body: some View {
         NavigationStack {
@@ -15,9 +20,39 @@ struct DiffSheetView: View {
                 if let errorMessage {
                     ContentUnavailableView("Unable to Load Diff", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
                 } else if let diff {
-                    if diff.files.isEmpty {
-                        ContentUnavailableView("Clean Working Tree", systemImage: "checkmark.seal", description: Text("No uncommitted changes on \(diff.branch)."))
-                    } else {
+                    VStack(spacing: 0) {
+                        if let wtPath = session?.worktreePath, !wtPath.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.caption)
+                                    .foregroundStyle(DeckTheme.accent)
+                                Text(session?.worktreeBranch ?? diff.branch)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                Menu {
+                                    Button(store.l("清理 Worktree 目录（保留分支）", "Remove Worktree (Keep Branch)")) {
+                                        Task { await runCleanup(deleteBranch: false) }
+                                    }
+                                    Button(store.l("清理并删除临时分支", "Remove Worktree & Delete Branch"), role: .destructive) {
+                                        Task { await runCleanup(deleteBranch: true) }
+                                    }
+                                } label: {
+                                    Text(isCleaning ? store.l("清理中...", "Cleaning...") : store.l("清理 Worktree", "Cleanup"))
+                                        .font(.caption.weight(.medium))
+                                }
+                                .disabled(isCleaning)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(DeckTheme.accent.opacity(0.08))
+                            Divider()
+                        }
+
+                        if diff.files.isEmpty {
+                            ContentUnavailableView("Clean Working Tree", systemImage: "checkmark.seal", description: Text("No uncommitted changes on \(diff.branch)."))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
                         VStack(spacing: 0) {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
@@ -66,6 +101,7 @@ struct DiffSheetView: View {
                                 }
                             }
                         }
+                        }
                     }
                 } else {
                     ProgressView("Loading Git Diff…")
@@ -85,6 +121,16 @@ struct DiffSheetView: View {
                     errorMessage = error.localizedDescription
                 }
             }
+        }
+    }
+
+    private func runCleanup(deleteBranch: Bool) async {
+        isCleaning = true
+        defer { isCleaning = false }
+        do {
+            try await store.cleanupWorktree(sessionId: sessionId, deleteBranch: deleteBranch)
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

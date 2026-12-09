@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Folder, MoreHorizontal, Plus, Sparkles } from "lucide-react";
-import type { AgentKind, WorkspaceOption } from "../types";
+import { ArrowUp, Folder, GitBranch, MoreHorizontal, Plus, Sparkles } from "lucide-react";
+import type { AgentKind, SessionSummary, WorkspaceOption } from "../types";
 import { pickWorkspaceDirectory } from "../api";
 import { agentLabel } from "./AgentIcon";
 import { FlatSelect } from "./FlatSelect";
@@ -9,12 +9,14 @@ interface HomeComposerProps {
   deviceName: string;
   cwd: string;
   workspaces: WorkspaceOption[];
+  activeSessions?: SessionSummary[];
   onChangeCwd: (cwd: string) => void;
   onCreateSession: (opts: {
     agent: AgentKind;
     cwd: string;
     prompt: string;
     model?: string;
+    worktree?: boolean;
     permissionMode?: string;
   }) => Promise<void>;
 }
@@ -23,12 +25,14 @@ export function HomeComposer({
   deviceName,
   cwd,
   workspaces,
+  activeSessions = [],
   onChangeCwd,
   onCreateSession,
 }: HomeComposerProps) {
   const [prompt, setPrompt] = useState("");
   const [agent, setAgent] = useState<AgentKind>("claude");
   const [permissionMode, setPermissionMode] = useState("default");
+  const [worktree, setWorktree] = useState(false);
   const [model, setModel] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +47,14 @@ export function HomeComposer({
       }
     };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    const sameDirRunning = activeSessions.some(
+    (s) =>
+      s.status === "running" &&
+      !s.worktreePath &&
+      (s.cwd === cwd.trim() || s.repoRoot === cwd.trim())
+  );
+
+  return () => document.removeEventListener("mousedown", onDown);
   }, [showMoreMenu]);
 
   const canSubmit = prompt.trim().length > 0 && cwd.trim().length > 0 && !submitting;
@@ -84,6 +95,7 @@ export function HomeComposer({
         cwd: cwd.trim(),
         prompt: text,
         model: model || undefined,
+        worktree,
         permissionMode,
       });
       setPrompt("");
@@ -98,6 +110,13 @@ export function HomeComposer({
     const picked = await pickWorkspaceDirectory(cwd);
     if (picked) onChangeCwd(picked);
   };
+
+  const sameDirRunning = activeSessions.some(
+    (s) =>
+      s.status === "running" &&
+      !s.worktreePath &&
+      (s.cwd === cwd.trim() || s.repoRoot === cwd.trim())
+  );
 
   return (
     <div
@@ -407,6 +426,25 @@ export function HomeComposer({
                 >
                   <Plus size={18} />
                 </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setWorktree((v) => !v)}
+                  title="在独立的 Git Worktree 分支中运行，避免多会话冲突"
+                  style={{
+                    borderRadius: 999,
+                    padding: "4px 10px",
+                    fontSize: 12,
+                    background: worktree
+                      ? "color-mix(in srgb, var(--accent) 18%, transparent)"
+                      : "transparent",
+                    color: worktree ? "var(--accent)" : "var(--text-secondary)",
+                    borderColor: worktree ? "var(--accent)" : "var(--border)",
+                  }}
+                >
+                  <GitBranch size={12} />
+                  {worktree ? "Worktree 已开启" : "Worktree 隔离"}
+                </button>
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                   支持 ⌘/Ctrl + Enter 发送{permissionMode !== "default" ? ` · 权限: ${permissionMode}` : ""}
                 </span>
@@ -428,6 +466,28 @@ export function HomeComposer({
                 <ArrowUp size={16} strokeWidth={2.5} />
               </button>
             </div>
+            {sameDirRunning && !worktree && (
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: "var(--warning)",
+                  padding: "2px 6px 0",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <span>当前目录已有运行中的会话，建议开启 Worktree 隔离避免文件冲突</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "2px 8px", fontSize: 11 }}
+                  onClick={() => setWorktree(true)}
+                >
+                  一键开启
+                </button>
+              </div>
+            )}
           </div>
 
           {error && (

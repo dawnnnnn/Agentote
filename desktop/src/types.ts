@@ -22,6 +22,9 @@ export interface SessionSummary {
   lastMessagePreview?: string;
   pendingApprovalCount: number;
   changedFilesCount: number;
+  repoRoot?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
   lastEventSeq?: number;
   lastReadSeq?: number;
   createdAt: string;

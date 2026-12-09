@@ -649,6 +649,7 @@ export function App() {
             deviceName={deviceName}
             cwd={cwd}
             workspaces={workspaces}
+            activeSessions={sessions}
             onChangeCwd={setCwd}
             onCreateSession={async (opts) => {
               const { session } = await api.createSession(opts);
