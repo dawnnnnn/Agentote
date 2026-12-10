@@ -258,21 +258,39 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const projectsRoot = this.config.claudeProjectsDir;
     if (!existsSync(projectsRoot)) return;
 
+    const perProjectLimit = Math.max(
+      5,
+      Number(process.env.CLAUDE_PER_PROJECT_LIMIT || 15) || 15
+    );
+    const globalLimit = Math.max(
+      50,
+      Number(process.env.CLAUDE_SYNC_LIMIT || 300) || 300
+    );
+
     const files: Array<{ path: string; mtimeMs: number }> = [];
     try {
       for (const projDir of readdirSync(projectsRoot, { withFileTypes: true })) {
         if (!projDir.isDirectory() || projDir.name.startsWith("-private-var-")) continue;
         const fullProj = join(projectsRoot, projDir.name);
+        const projFiles: Array<{ path: string; mtimeMs: number }> = [];
         for (const f of readdirSync(fullProj, { withFileTypes: true })) {
-          if (!f.isFile() || !f.name.endsWith(".jsonl")) continue;
+          if (
+            !f.isFile() ||
+            !f.name.endsWith(".jsonl") ||
+            f.name.startsWith("agent-")
+          ) {
+            continue;
+          }
           const fullFile = join(fullProj, f.name);
           try {
             const st = statSync(fullFile);
-            if (st.size > 0) files.push({ path: fullFile, mtimeMs: st.mtimeMs });
+            if (st.size > 0) projFiles.push({ path: fullFile, mtimeMs: st.mtimeMs });
           } catch {
             // ignore
           }
         }
+        projFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        files.push(...projFiles.slice(0, perProjectLimit));
       }
     } catch {
       return;
@@ -280,7 +298,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
     files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-    for (const file of files.slice(0, 30)) {
+    for (const file of files.slice(0, globalLimit)) {
       if (this.syncedFiles.get(file.path) === file.mtimeMs) continue;
       this.syncedFiles.set(file.path, file.mtimeMs);
       this.importClaudeJsonl(file.path, file.mtimeMs);

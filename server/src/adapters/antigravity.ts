@@ -241,6 +241,7 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly sdkWorkers = new Map<string, SdkWorkerState>();
   private readonly cliProcs = new Map<string, Subprocess<"ignore", "pipe", "pipe">>();
   private readonly cliConvIds = new Map<string, string>();
+  private readonly cliManagedConvIds = new Set<string>();
   private readonly acpToHubSession = new Map<string, string>();
   private readonly loadedAcpSessions = new Set<string>();
   private readonly acpTextBuffers = new Map<string, string>();
@@ -260,7 +261,7 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   private get canResumeNatively(): boolean {
-    return this.sdkAvailable && Boolean(this.config.geminiApiKey);
+    return this.cliAvailable || (this.sdkAvailable && Boolean(this.config.geminiApiKey));
   }
 
   private ensureAcpClient(): AcpClient {
@@ -553,7 +554,7 @@ export class AntigravityAdapter implements AgentAdapter {
       await this.runAcpTurn(session, text);
       return;
     }
-    if (session.id.startsWith("agy_cli_")) {
+    if (session.id.startsWith("agy_cli_") || this.cliAvailable) {
       await this.runAgyCliTurn(session, text);
       return;
     }
@@ -635,6 +636,9 @@ export class AntigravityAdapter implements AgentAdapter {
     this.callbacks.emitEvent(session.id, "session.status", { status: "running" });
 
     const convId = this.cliConvIds.get(session.id) || session.externalId;
+    if (convId && !convId.startsWith("agy_cli_")) {
+      this.cliManagedConvIds.add(convId);
+    }
     const args: string[] = ["--output-format", "stream-json", "--dangerously-skip-permissions"];
     if (convId && !convId.startsWith("agy_cli_")) {
       args.push("--resume", convId);
@@ -1046,6 +1050,10 @@ export class AntigravityAdapter implements AgentAdapter {
 
     const lines = raw.split("\n").filter((l) => l.trim().length > 0);
     const startIdx = cursor ? cursor.lineCount : 0;
+    if (this.cliManagedConvIds.has(convId)) {
+      this.cursors.set(convId, { lineCount: lines.length, mtimeMs });
+      return;
+    }
     if (lines.length <= startIdx) {
       this.cursors.set(convId, { lineCount: lines.length, mtimeMs });
       return;
